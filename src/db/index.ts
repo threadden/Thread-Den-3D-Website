@@ -18,7 +18,9 @@ async function connect(): Promise<Handle> {
     const pool = new Pool({ connectionString: url, max: 8, ssl: local || /sslmode=/.test(url) ? undefined : process.env.DATABASE_CA ? { ca: process.env.DATABASE_CA.replace(/\\n/g, "\n"), rejectUnauthorized: true } : { rejectUnauthorized: false } });
     return { db: drizzle(pool, { schema }) as unknown as Db, exec: (q) => pool.query(q), close: () => pool.end() };
   }
-  if (process.env.VERCEL) throw new Error("Set DATABASE_URL: the embedded database only works on a machine with a persistent disk.");
+  if (process.env.VERCEL || (process.env.RAILWAY_ENVIRONMENT && !process.env.PGLITE_DIR)) {
+    throw new Error("Set DATABASE_URL: the embedded database only works locally or with an explicit persistent volume.");
+  }
   // Embedded Postgres for local development: no install needed.
   const { PGlite } = await import("@electric-sql/pglite");
   const { drizzle } = await import("drizzle-orm/pglite");

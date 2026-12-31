@@ -4,7 +4,7 @@ import type { Address, OrderStatus, PaymentStatus } from "@/db/schema";
 import { codReach } from "./cod";
 import { STORE, rupees, optionText } from "./config";
 import { orderNumber, sha256, token } from "./crypto";
-import { later, orderEmail, tellShop } from "./email";
+import { later, orderEmail, sendMail, tellShop } from "./email";
 import { UserError } from "./http";
 import { issueSafely, sendLater } from "./invoices";
 import { couponProblem, totals } from "./pricing";
@@ -180,7 +180,10 @@ export async function markPaid(razorpayOrderId: string, paymentId: string, amoun
   if (!done) {
     // Paid after the stock hold ran out: keep the record straight and flag the refund.
     const [late] = await db.update(orders).set({ paymentStatus: "refund_due", razorpayPaymentId: paymentId }).where(and(eq(orders.id, o.id), eq(orders.status, "cancelled"), isNull(orders.razorpayPaymentId))).returning();
-    if (late) await db.insert(orderEvents).values({ orderId: o.id, status: "cancelled", note: "Payment arrived after the order had expired. A refund is due." });
+    if (late) {
+      await db.insert(orderEvents).values({ orderId: o.id, status: "cancelled", note: "Payment arrived after the order had expired. A refund is due." });
+      tellShop(`Late payment on ${late.number}`, `A payment of ${rupees(amount)} (${paymentId}) arrived after order ${late.number} expired and was cancelled. Refund it in Razorpay.`, `/admin/orders/${late.number}`);
+    }
     if (!late) { const [now] = await db.select().from(orders).where(eq(orders.id, o.id)); if (now.razorpayPaymentId !== paymentId) await extra(); return now; }
     return late;
   }
@@ -252,15 +255,15 @@ export async function recordRefund(input: RefundInput) {
       await tx.update(orders).set({ alert: alertText, updatedAt: new Date() }).where(eq(orders.id, o.id));
       if (next <= o.refunded) {
         await tx.insert(orderEvents).values({ orderId: o.id, status: o.status, note: `Our team is reviewing a refund discrepancy (${rupees(candidate)} reported vs ${rupees(cap)} paid).` });
-        return { changed: false as const, extraAlert: alertText, extraOrder: o.number };
+        return { changed: false as const, extraAlert: alertText, extraOrder: o.number, mail: null };
       }
       const full = next >= o.total;
       await tx.update(orders).set({ refunded: next, ...(full && { paymentStatus: "refunded" as const }), updatedAt: new Date() }).where(eq(orders.id, o.id));
       await tx.insert(orderEvents).values({ orderId: o.id, status: o.status, note: `${rupees(next)} of ${rupees(o.total)} refunded. Our team is reviewing a refund discrepancy.` });
-      return { changed: true as const, extraAlert: alertText, extraOrder: o.number };
+      return { changed: true as const, extraAlert: alertText, extraOrder: o.number, mail: { to: o.email, name: o.name, number: o.number, amount: next - o.refunded, totalRefunded: next, orderTotal: o.total, full, refundId: input.refundId, arn: input.arn } };
     }
 
-    if (next <= o.refunded) return { changed: false as const, extraAlert: null, extraOrder: null };
+    if (next <= o.refunded) return { changed: false as const, extraAlert: null, extraOrder: null, mail: null };
     const full = next >= o.total;
     await tx.update(orders).set({ refunded: next, ...(full && { paymentStatus: "refunded" as const }), updatedAt: new Date() }).where(eq(orders.id, o.id));
     const refTag = inserted && input.refundId ? ` (${input.refundId}${input.arn ? `, ref ${input.arn}` : ""})` : "";
@@ -270,10 +273,18 @@ export async function recordRefund(input: RefundInput) {
         ? `${rupees(single)} refunded (${rupees(next)} of ${rupees(o.total)} total)${refTag}.`
         : `${rupees(next)} of ${rupees(o.total)} refunded.`;
     await tx.insert(orderEvents).values({ orderId: o.id, status: o.status, note });
-    return { changed: true as const, extraAlert: null, extraOrder: null };
+    return { changed: true as const, extraAlert: null, extraOrder: null, mail: { to: o.email, name: o.name, number: o.number, amount: next - o.refunded, totalRefunded: next, orderTotal: o.total, full, refundId: inserted ? input.refundId : undefined, arn: inserted ? input.arn : undefined } };
   });
 
   if (result.extraAlert && result.extraOrder) tellShop(`Check refund on ${result.extraOrder}`, result.extraAlert, `/admin/orders/${result.extraOrder}`);
+  if (result.mail && result.mail.amount > 0) {
+    const m = result.mail;
+    later(() => sendMail({
+      to: m.to,
+      subject: m.full ? `Refund processed for order ${m.number}` : `Partial refund processed for order ${m.number}`,
+      text: `Hi ${m.name.split(" ")[0]},\n\nA refund of ${rupees(m.amount)} has been processed for your order ${m.number}${m.full ? " (full refund)" : ` (${rupees(m.totalRefunded)} of ${rupees(m.orderTotal)} refunded so far)`}.${m.arn ? `\n\nBank reference: ${m.arn}` : m.refundId ? `\n\nRefund reference: ${m.refundId}` : ""}\n\nMoney goes back to the account or card you paid from. Your bank decides how quickly it appears.`,
+    }));
+  }
   return result;
 }
 

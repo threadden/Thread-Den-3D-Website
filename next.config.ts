@@ -16,7 +16,7 @@ const csp = [
   `connect-src 'self' blob: data: https://*.razorpay.com${files}${dev ? " ws:" : ""}`,
   "frame-src https:",
   "worker-src 'self' blob:",
-  "object-src 'none'", "base-uri 'self'", "form-action 'self' https://*.razorpay.com", "frame-ancestors *",
+  "object-src 'none'", "base-uri 'self'", "form-action 'self' https://*.razorpay.com", "frame-ancestors 'self'",
 ].join("; ");
 
 const config: NextConfig = {
@@ -43,6 +43,7 @@ const config: NextConfig = {
         source: "/:path*",
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
           { key: "Content-Security-Policy", value: csp },
           { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },

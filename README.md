@@ -227,12 +227,15 @@ The shop is a normal Node server. Any host that runs one works, such as Railway,
    - **Alternative (Supabase):** set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_BUCKET`, and `SUPABASE_PRIVATE_BUCKET`.
    - **Alternative (Railway Persistent Volume):** attach a Railway Volume to the service (e.g. mounted at `/data`) and set `DATA_DIR=/data`. Without a persistent volume or object storage, Railway discards local `.data/` files on restart/redeploy.
 3. Set the environment variables, including `NEXT_PUBLIC_SITE_URL=https://your-domain`. It is read at build time, so set it before building. Set `TRUSTED_PROXIES=1` (or the exact proxy hop count) on Railway.
-4. Build command `npm run build`, start command `npm start`.
-5. Run `npm run db:migrate` (safe to re-run; creates `order_refunds` and all tables without overwriting data) or `npm run setup` once with the production `DATABASE_URL` and a strong `ADMIN_PASSWORD`.
+4. Build command: `npm ci && npm run build` (uses `package-lock.json`). Start command on Railway: set `PORT=3000` with `npm start`, **or** override the start command to `npx next start -H 0.0.0.0 -p $PORT` (or `HOSTNAME=0.0.0.0 node .next/standalone/server.js` when using `output: "standalone"`).
+5. Health check path: `/api/health` (checks database connectivity and returns `200 {"ok":true}` without exposing secrets).
+6. Run `npm run db:migrate` (safe to re-run; creates `order_refunds` and all tables without overwriting data) or `npm run setup` once with the production `DATABASE_URL` and a strong `ADMIN_PASSWORD`.
+7. **Custom domain:** Add your domain in **Railway Service > Settings > Networking > Custom Domain**, create the CNAME (or root ALIAS/ANAME) DNS record Railway displays, wait for Railway's automatic HTTPS certificate, then rebuild with `NEXT_PUBLIC_SITE_URL=https://your-domain` and point Razorpay's webhook to `https://your-domain/api/webhooks/razorpay`.
+8. **Cron job:** Schedule `GET https://your-domain/api/cron/sweep` every 10 minutes with header `Authorization: Bearer <CRON_SECRET>` (Railway Cron service running `curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://your-domain/api/cron/sweep`).
 
-**Vercel** also works, with Supabase for both database (use the transaction pooler string) and storage. Vercel limits a request to about 4.5 MB. Photos are sent one by one and made smaller first, so they fit; a GLB you upload has to stay under that. Vercel also stops background work after a few minutes, so set up the sweep below.
+**Vercel** also works, with Supabase for both database (use the transaction pooler string) and storage. Vercel limits a request to about 4.5 MB. Photos are sent one by one and made smaller first, so they fit; a GLB you upload has to stay under that. Vercel also stops background work after a few minutes, so set up the sweep above.
 
-Unpaid online orders release their stock after 30 minutes. This happens whenever someone checks out or an admin opens orders. For a quiet shop, have a scheduler call `/api/cron/sweep` with the header `Authorization: Bearer <CRON_SECRET>`.
+Unpaid online orders release their stock after 30 minutes. This happens whenever someone checks out, an admin opens orders, or the scheduled `/api/cron/sweep` runs.
 
 ### Before you open for business
 
