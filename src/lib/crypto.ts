@@ -8,9 +8,11 @@ export async function hashPassword(pw: string) {
   return `scrypt$${salt.toString("base64")}$${(await kdf(pw, salt)).toString("base64")}`;
 }
 export async function verifyPassword(pw: string, stored: string) {
-  const [, salt, key] = stored.split("$");
-  const want = Buffer.from(key, "base64");
-  return timingSafeEqual(await kdf(pw, Buffer.from(salt, "base64")), want);
+  const parts = stored.split("$");
+  if (parts.length !== 3 || parts[0] !== "scrypt" || !parts[1] || !parts[2]) return false;
+  const want = Buffer.from(parts[2], "base64");
+  const got = await kdf(pw, Buffer.from(parts[1], "base64"));
+  return got.length === want.length && timingSafeEqual(got, want);
 }
 export const token = () => randomBytes(32).toString("base64url");
 export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");

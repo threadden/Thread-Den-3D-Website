@@ -22,7 +22,8 @@ export const POST = api(async (req) => {
   await releaseExpired();
   const o = await getOrder(b.number);
   if (b.action === "track") {
-    if (!o || o.email !== b.email.toLowerCase()) throw new UserError("No order matches that number and email.", 404);
+    if (await limited(`track:${b.number.toUpperCase()}`, 20, 900)) throw new UserError("Too many tries for this order. Wait a few minutes.", 429);
+    if (!o || !safeEqual(o.email.toLowerCase(), b.email.toLowerCase())) throw new UserError("No order matches that number and email.", 404);
     return { number: o.number, status: o.status, carrier: o.carrier, trackingNumber: o.trackingNumber, events: o.events.map((e) => ({ status: e.status, note: e.note, at: e.createdAt })) };
   }
   const u = await getUser();

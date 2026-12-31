@@ -53,7 +53,7 @@ export default async function Home() {
   return (
     <>
       <Intro hero={hero} />
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({ "@context": "https://schema.org", "@type": "Organization", name: STORE.name, url: siteUrl(), slogan: STORE.tagline, email: STORE.email, telephone: "+91" + STORE.phone, address: { "@type": "PostalAddress", streetAddress: "No : 18/B4, EAR Builders & Promoters, Rasathinagar, Nallambakkam", addressLocality: "Chennai", postalCode: "600127", addressRegion: "Tamil Nadu", addressCountry: "IN" }, sameAs: [STORE.instagram] }) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({ "@context": "https://schema.org", "@type": "Organization", name: STORE.name, url: siteUrl(), slogan: STORE.tagline, email: STORE.email, telephone: "+91" + STORE.phone, address: { "@type": "PostalAddress", streetAddress: STORE.address.slice(0, -1).join(" "), addressLocality: "Chennai", postalCode: "600127", addressRegion: "Tamil Nadu", addressCountry: "IN" }, sameAs: [STORE.instagram] }).replace(/</g, "\\u003c") }} />
       {h && <Stage items={items} hero={hero} heroAlt={h.colors[0].photos.find((x) => x.url === (h.colors[0].imageBack ?? h.colors[0].imageFront))?.alt ?? h.name} heroImage={h.colors[0].imageBack ?? h.colors[0].imageFront ?? ""} />}
 
       <section aria-label="Collections" className="over relative z-10 pb-24 pt-20 md:pb-40 md:pt-40">

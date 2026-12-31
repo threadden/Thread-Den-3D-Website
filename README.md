@@ -41,12 +41,13 @@ Copy `.env.example` to `.env.local`. Every line is explained there. Restart the 
 | WhatsApp invoices | `WHATSAPP_*` | Customers aren't asked about WhatsApp. Invoices go out by email. |
 | GST on invoices | `GSTIN`, `GST_LEGAL_NAME`, `GST_RATES`, `GST_HSN` | Invoices show no GST |
 | Meshy (AI 3D from photos) | `MESHY_API_KEY` | Products publish with photos. The admin says that 3D isn't connected and shows the steps. |
-| Supabase Storage | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_BUCKET`, `SUPABASE_PRIVATE_BUCKET` | Uploads are saved in `.data/uploads`, and untouched originals in `.data/originals`, which is never public |
+| S3-compatible Storage (R2, S3, B2, MinIO, Railway) | `S3_BUCKET`, `S3_PRIVATE_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_PUBLIC_URL` | Falls back to Supabase Storage or local disk (`DATA_DIR`, default `.data/`) |
+| Supabase Storage | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_BUCKET`, `SUPABASE_PRIVATE_BUCKET` | Uploads are saved in `.data/uploads`, invoices in `.data/invoices`, and originals in `.data/originals` |
 
 ### Razorpay test mode
 
 1. In the Razorpay dashboard switch to **Test mode**, open **Account & Settings > API keys** and generate a key. Put both values in `.env.local`.
-2. Open **Webhooks**, add `https://<your-site>/api/webhooks/razorpay`, choose a secret, and tick `payment.captured`, `order.paid` and `refund.processed`. Put the secret in `RAZORPAY_WEBHOOK_SECRET`. Razorpay can't reach `localhost`, so test the webhook on your deployed site.
+2. Open **Webhooks**, add `https://<your-site>/api/webhooks/razorpay`, choose a secret, and tick `payment.captured`, `order.paid`, `refund.processed` and `refund.failed`. Put the secret in `RAZORPAY_WEBHOOK_SECRET`. Razorpay can't reach `localhost`, so test the webhook on your deployed site.
 3. Run `npm run razorpay:check`, restart the server and place an order. Pay by UPI with `success@razorpay` for a payment that works and `failure@razorpay` for one that fails.
 
 How a payment is trusted: the browser's "success" only starts a check. The server verifies Razorpay's signature, asks Razorpay for the payment, and compares order, currency, status and amount before the order becomes paid. The webhook does the same if the shopper closes the tab. Card and UPI details are entered in Razorpay's window and never reach this server.
@@ -62,7 +63,7 @@ They make and send themselves. **Admin > Invoices** lists them; each order page 
 - **Online:** the moment Razorpay's payment is verified on the server, the order gets its invoice, by email and, if the customer asked for it, on WhatsApp.
 - **Cash on delivery:** the invoice goes out with the order and says that it is not paid. When you mark the order as delivered, which means you have the cash, the customer gets a payment receipt.
 - **Numbers** look like `TD/26-27/00001` and start again each financial year (April to March). The number is given in the same database step that records the payment, so an order can't have two and none is skipped.
-- **Files** are kept in `.data/invoices` or your private Supabase bucket (`SUPABASE_PRIVATE_BUCKET`), never at a public address. Customers open theirs through their own order link or account.
+- **Files** are kept in your private S3 bucket (`S3_PRIVATE_BUCKET`), your private Supabase bucket (`SUPABASE_PRIVATE_BUCKET`), or `DATA_DIR/invoices` (default `.data/invoices`), never at a public address. Customers open theirs through their own order link or account.
 - **Failed messages** are tried again after 5 minutes, 30 minutes and 3 hours when that can help. After that, or when it can't, the admin shows the reason and a button. Have a scheduler call `/api/cron/sweep`, so this also works after a restart.
 - Orders from before this version get an invoice when you press **Create invoice** on the order. Nothing is sent to those customers by itself.
 
@@ -220,10 +221,14 @@ The samples live in `public/media/editorial` and `public/media/campaign`, and ar
 
 The shop is a normal Node server. Any host that runs one works, such as Railway, Render or a VPS.
 
-1. Create a PostgreSQL database and copy its connection string.
-2. Set the environment variables, including `NEXT_PUBLIC_SITE_URL=https://your-domain`. It is read at build time, so set it before building.
-3. Build command `npm run build`, start command `npm start`.
-4. Run `npm run setup` once with the production `DATABASE_URL` and an `ADMIN_PASSWORD`.
+1. Create a PostgreSQL database and copy its connection string (`DATABASE_URL`).
+2. Configure persistent file storage before deploying:
+   - **Recommended (Railway / multi-instance):** S3-compatible object storage (Cloudflare R2, AWS S3, Backblaze B2, MinIO, or Railway Object Storage). Set `S3_BUCKET`, `S3_PRIVATE_BUCKET` (separate private bucket for invoices and untouched originals — never expose publicly), `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and `S3_PUBLIC_URL` (public base URL for `S3_BUCKET` only). If `S3_PUBLIC_URL` is unset, public uploads are streamed securely via `/uploads/<name>`.
+   - **Alternative (Supabase):** set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_BUCKET`, and `SUPABASE_PRIVATE_BUCKET`.
+   - **Alternative (Railway Persistent Volume):** attach a Railway Volume to the service (e.g. mounted at `/data`) and set `DATA_DIR=/data`. Without a persistent volume or object storage, Railway discards local `.data/` files on restart/redeploy.
+3. Set the environment variables, including `NEXT_PUBLIC_SITE_URL=https://your-domain`. It is read at build time, so set it before building. Set `TRUSTED_PROXIES=1` (or the exact proxy hop count) on Railway.
+4. Build command `npm run build`, start command `npm start`.
+5. Run `npm run db:migrate` (safe to re-run; creates `order_refunds` and all tables without overwriting data) or `npm run setup` once with the production `DATABASE_URL` and a strong `ADMIN_PASSWORD`.
 
 **Vercel** also works, with Supabase for both database (use the transaction pooler string) and storage. Vercel limits a request to about 4.5 MB. Photos are sent one by one and made smaller first, so they fit; a GLB you upload has to stay under that. Vercel also stops background work after a few minutes, so set up the sweep below.
 
@@ -278,7 +283,8 @@ Phone, email, address, Instagram, delivery fee and grievance officer are in `src
 ## Going live
 
 1. Run the shop behind a host's proxy (Vercel, Railway, Render, nginx). Set `TRUSTED_PROXIES` if there is more than one, or rate limits can't tell visitors apart.
-2. Set `DATABASE_URL` and run `npm run db:migrate`. Run it again after every update: it adds what is new and keeps your data.
-3. Add the Razorpay **test** keys and webhook secret, and make a paid, a failed and a refunded test order on the deployed site before switching to live keys.
-4. Add SMTP details. Customers then get order emails, and the shop's inbox gets new orders, messages and problem reports.
-5. Have a scheduler call `/api/cron/sweep` every 10 minutes, so unpaid orders give their stock back unfinished 3D models carry on and failed invoice messages are tried again, even when no one is browsing.
+2. Set `DATABASE_URL` and run `npm run db:migrate`. Run it again after every update: it adds what is new (including `order_refunds` for idempotent refund tracking) and keeps your data.
+3. Configure persistent storage (`S3_*` with a separate `S3_PRIVATE_BUCKET`, Supabase Storage, or a mounted Railway Volume via `DATA_DIR`).
+4. Add the Razorpay **test** keys and webhook secret, subscribe to `payment.captured`, `order.paid`, `refund.processed`, and `refund.failed`, and make a paid, a failed, a partially refunded, and a fully refunded test order on the deployed site before switching to live keys.
+5. Add SMTP details. Customers then get order emails, and the shop's inbox gets new orders, messages and problem reports.
+6. Have a scheduler call `/api/cron/sweep` every 10 minutes, so unpaid orders give their stock back, unfinished 3D models carry on and failed invoice messages are tried again, even when no one is browsing.

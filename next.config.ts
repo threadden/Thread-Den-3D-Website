@@ -2,7 +2,10 @@ import type { NextConfig } from "next";
 
 const immutable = [{ key: "Cache-Control", value: "public, max-age=31536000, stale-while-revalidate=86400" }];
 
-const files = process.env.SUPABASE_URL ? " " + new URL(process.env.SUPABASE_URL).origin : "", dev = process.env.NODE_ENV === "development";
+const safeOrigin = (raw?: string) => { try { return raw ? new URL(raw).origin : ""; } catch { return ""; } };
+const safeHost = (raw?: string) => { try { return raw ? new URL(raw).hostname : ""; } catch { return ""; } };
+const fileOrigins = [safeOrigin(process.env.SUPABASE_URL), safeOrigin(process.env.S3_PUBLIC_URL)].filter(Boolean);
+const files = fileOrigins.length ? " " + fileOrigins.join(" ") : "", dev = process.env.NODE_ENV === "development";
 /** Only this site and Razorpay may run scripts. Bank pages open inside Razorpay's window, so frames may be any https site. */
 const csp = [
   "default-src 'self'",
@@ -22,9 +25,9 @@ const config: NextConfig = {
   images: {
     formats: ["image/webp"],
     qualities: [75, 85],
-    remotePatterns: process.env.SUPABASE_URL
-      ? [{ protocol: "https", hostname: new URL(process.env.SUPABASE_URL).hostname }]
-      : [],
+    remotePatterns: [safeHost(process.env.SUPABASE_URL), safeHost(process.env.S3_PUBLIC_URL)]
+      .filter(Boolean)
+      .map((hostname) => ({ protocol: "https" as const, hostname })),
   },
   outputFileTracingIncludes: { "/**": ["./src/assets/fonts/*.ttf"] }, // for the invoice PDFs
   experimental: { serverActions: { bodySizeLimit: "25mb" } },

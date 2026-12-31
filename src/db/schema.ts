@@ -76,6 +76,10 @@ export const newsletter = pgTable("newsletter", { email: text("email").primaryKe
 export const contactMessages = pgTable("contact_messages", { id: id(), name: text("name").notNull(), email: text("email").notNull(), message: text("message").notNull(), createdAt: created() });
 export const emailLog = pgTable("email_log", { id: id(), recipient: text("recipient").notNull(), subject: text("subject").notNull(), body: text("body").notNull(), status: text("status").notNull(), createdAt: created() });
 export const paymentEvents = pgTable("payment_events", { id: text("id").primaryKey(), type: text("type").notNull(), createdAt: created() });
+export const orderRefunds = pgTable("order_refunds", {
+  id: text("id").primaryKey(), orderId: uuid("order_id").notNull(), paymentId: text("payment_id").notNull(),
+  amount: integer("amount").notNull(), status: text("status").notNull(), arn: text("arn"), createdAt: created(),
+});
 export const rateLimits = pgTable("rate_limits", { key: text("key").primaryKey(), count: integer("count").notNull(), resetsAt: at("resets_at").notNull() });
 export const invoiceCounters = pgTable("invoice_counters", { year: text("year").primaryKey(), last: integer("last").notNull() });
 export const invoices = pgTable("invoices", {

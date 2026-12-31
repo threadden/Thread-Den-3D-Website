@@ -239,10 +239,22 @@ create table if not exists looks (
   created_at timestamptz not null default now()
 );
 
+-- Refund records for idempotent, race-safe Razorpay refund tracking (partial and full). Safe to run again.
+create table if not exists order_refunds (
+  id text primary key,                                   -- Razorpay refund id (rfnd_...)
+  order_id uuid not null references orders(id) on delete cascade,
+  payment_id text not null,
+  amount integer not null check (amount > 0),            -- paise
+  status text not null,                                  -- processed, failed, etc.
+  arn text,                                              -- acquirer reference number (ARN/RRN/UTR)
+  created_at timestamptz not null default now()
+);
+create index if not exists order_refunds_order on order_refunds(order_id);
+
 -- Supabase exposes public tables over its REST API. Row level security with no policies closes that door;
 -- the shop's server connects as the table owner and is unaffected.
 do $$ declare t text; begin
   for t in select tablename from pg_tables where schemaname = 'public' and tablename in
-    ('users','sessions','password_resets','addresses','products','product_colors','product_images','variants','coupons','orders','order_items','order_events','service_requests','reviews','wishlist_items','newsletter','contact_messages','email_log','payment_events','rate_limits','model_jobs','invoice_counters','invoices','notifications','looks')
+    ('users','sessions','password_resets','addresses','products','product_colors','product_images','variants','coupons','orders','order_items','order_events','service_requests','reviews','wishlist_items','newsletter','contact_messages','email_log','payment_events','rate_limits','model_jobs','invoice_counters','invoices','notifications','looks','order_refunds')
   loop execute format('alter table %I enable row level security', t); end loop;
 end $$;

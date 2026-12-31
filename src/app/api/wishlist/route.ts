@@ -1,7 +1,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
-import { getUser } from "@/lib/auth";
+import { getUser, limited } from "@/lib/auth";
 import { api, UserError } from "@/lib/http";
 import { parse } from "@/lib/validate";
 
@@ -12,6 +12,7 @@ export const GET = api(async () => { const u = await getUser(); return { user: u
 export const POST = api(async (req) => {
   const u = await getUser();
   if (!u) throw new UserError("Sign in to sync your wishlist.", 401);
+  if (await limited(`wishlist:${u.id}`, 120, 900)) throw new UserError("Too many wishlist changes. Wait a few minutes.", 429);
   const ids = z.array(z.uuid()).max(200);
   const b = parse(z.object({ add: ids.default([]), remove: ids.default([]) }), await req.json());
   const db = await getDb();

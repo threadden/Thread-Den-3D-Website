@@ -172,7 +172,12 @@ export async function invoiceAction(_: State, f: FormData): Promise<State> {
 }
 export async function markRefunded(f: FormData) {
   await requireAdmin();
-  await (await getDb()).update(orders).set({ paymentStatus: "refunded", refunded: sql`${orders.total}` }).where(and(eq(orders.id, z.uuid().parse(f.get("id"))), eq(orders.paymentStatus, "refund_due")));
+  const id = z.uuid().parse(f.get("id"));
+  const db = await getDb();
+  await db.transaction(async (tx) => {
+    const [o] = await tx.update(orders).set({ paymentStatus: "refunded", refunded: sql`${orders.total}`, updatedAt: new Date() }).where(and(eq(orders.id, id), eq(orders.paymentStatus, "refund_due"))).returning();
+    if (o) await tx.insert(orderEvents).values({ orderId: o.id, status: o.status, note: "Marked as refunded by admin." });
+  });
   refresh();
 }
 export async function clearAlert(f: FormData) {

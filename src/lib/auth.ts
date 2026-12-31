@@ -15,7 +15,8 @@ export async function startSession(userId: string) {
   const t = token();
   const expiresAt = new Date(Date.now() + DAYS * 864e5);
   await (await getDb()).insert(schema.sessions).values({ id: sha256(t), userId, expiresAt });
-  const secure = (await headers()).get("x-forwarded-proto") === "https" || (process.env.NEXT_PUBLIC_SITE_URL ?? "").startsWith("https");
+  const proto = ((await headers()).get("x-forwarded-proto") ?? "").split(",")[0].trim();
+  const secure = proto === "https" || (process.env.NEXT_PUBLIC_SITE_URL ?? "").startsWith("https");
   (await cookies()).set(COOKIE, t, { httpOnly: true, sameSite: "lax", secure, path: "/", expires: expiresAt });
 }
 export async function endSession() {

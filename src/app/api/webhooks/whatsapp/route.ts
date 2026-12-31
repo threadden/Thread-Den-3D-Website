@@ -12,7 +12,11 @@ export async function POST(req: Request) {
   const raw = await req.text();
   if (!waSignatureOk(raw, req.headers.get("x-hub-signature-256") ?? "")) return new Response("Bad signature", { status: 401 });
   let b: { entry?: { changes?: { value?: Value }[] }[] };
-  try { b = JSON.parse(raw); } catch { return new Response("Bad JSON", { status: 400 }); }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return new Response("Bad JSON", { status: 400 });
+    b = parsed as typeof b;
+  } catch { return new Response("Bad JSON", { status: 400 }); }
   for (const v of (b.entry ?? []).flatMap((e) => e.changes ?? []).map((c) => c.value ?? {})) {
     for (const s of v.statuses ?? []) if (!(await recordWhatsApp(s))) { await new Promise((r) => setTimeout(r, 1500)); await recordWhatsApp(s); } // the report can beat our own note of the message id
     for (const m of v.messages ?? []) if (/^\s*(stop|unsubscribe)\s*[.!]?\s*$/i.test(m.text?.body ?? m.button?.text ?? "")) await stopWhatsApp(m.from);

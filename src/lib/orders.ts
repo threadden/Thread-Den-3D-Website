@@ -11,7 +11,7 @@ import { couponProblem, totals } from "./pricing";
 import { waReady } from "./whatsapp";
 import { capturePayment, createRazorpayOrder, orderPayments, razorpayReady } from "./razorpay";
 
-const { variants, products, productColors, coupons, orders, orderItems, orderEvents } = schema;
+const { variants, products, productColors, coupons, orders, orderItems, orderEvents, orderRefunds } = schema;
 export type LineIn = { variantId: string; qty: number };
 
 /** Prices always come from the database, never from the browser. */
@@ -46,7 +46,7 @@ export async function placeOrder(input: { lines: LineIn[]; code?: string; custom
     const [o] = await db.select().from(orders).where(eq(orders.clientRef, input.ref));
     if (!o) return null;
     if (o.status === "cancelled") { await db.update(orders).set({ clientRef: null }).where(eq(orders.id, o.id)); return null; }
-    if (o.email !== input.customer.email) throw new UserError("Refresh the page and try again.", 409);
+    if (o.email !== input.customer.email || (o.userId && o.userId !== input.userId)) throw new UserError("Refresh the page and try again.", 409);
     return { order: { ...o, items: await db.select().from(orderItems).where(eq(orderItems.orderId, o.id)) }, access, again: true };
   };
   const had = await same();
@@ -190,18 +190,107 @@ export async function markPaid(razorpayOrderId: string, paymentId: string, amoun
   return done;
 }
 
-/** Razorpay reports the total refunded so far. Only a full refund closes the payment. */
-export async function recordRefund(paymentId: string, refunded: number, paid: number) {
+export type RefundInput = {
+  /** Razorpay refund entity id (rfnd_...) when received via payload.refund.entity. */
+  refundId?: string;
+  /** Razorpay payment id (pay_...). */
+  paymentId: string;
+  /** Amount of this single refund in paise (payload.refund.entity.amount). */
+  refundAmount?: number;
+  /** Cumulative refunded amount in paise (payload.payment.entity.amount_refunded). */
+  totalRefunded?: number;
+  /** Original payment amount in paise (payload.payment.entity.amount). */
+  paidAmount?: number;
+  /** Acquirer reference number (ARN/RRN/UTR) if provided. */
+  arn?: string | null;
+};
+
+/**
+ * Records a processed Razorpay refund inside a transaction with row-level locking.
+ * Safe against concurrent deliveries, duplicate refund IDs, and duplicate webhook events.
+ * Clamps recorded refund amounts strictly to the amount paid and alerts admins on discrepancies.
+ */
+export async function recordRefund(input: RefundInput) {
   const db = await getDb();
-  const [o] = await db.select().from(orders).where(eq(orders.razorpayPaymentId, paymentId));
-  if (!o) { // refund of an extra payment: the flag has done its job
-    if (refunded >= paid) await db.update(orders).set({ alert: null }).where(sql`position(${paymentId} in ${orders.alert}) > 0`);
-    return;
-  }
-  if (refunded <= o.refunded) return;
-  const full = refunded >= o.total;
-  await db.update(orders).set({ refunded, ...(full && { paymentStatus: "refunded" as const }) }).where(eq(orders.id, o.id));
-  await db.insert(orderEvents).values({ orderId: o.id, status: o.status, note: full ? `${rupees(refunded)} refunded.` : `${rupees(refunded)} of ${rupees(o.total)} refunded.` });
+  const single = Number.isInteger(input.refundAmount) && (input.refundAmount ?? 0) > 0 ? input.refundAmount! : 0;
+  const cumulative = Number.isInteger(input.totalRefunded) && (input.totalRefunded ?? 0) >= 0 ? input.totalRefunded! : 0;
+  if (!single && !cumulative) return { changed: false as const };
+
+  const result = await db.transaction(async (tx) => {
+    const [o] = await tx.select().from(orders).where(eq(orders.razorpayPaymentId, input.paymentId)).for("update");
+    if (!o) {
+      // Refund may belong to a duplicate/extra payment recorded in orders.alert.
+      const [flagged] = await tx.select().from(orders).where(sql`position(${input.paymentId} in ${orders.alert}) > 0`).for("update");
+      if (!flagged) return { changed: false as const, extraAlert: null as string | null, extraOrder: null as string | null };
+      if (input.refundId && single > 0) {
+        await tx.insert(orderRefunds).values({ id: input.refundId, orderId: flagged.id, paymentId: input.paymentId, amount: single, status: "processed", arn: input.arn ?? null }).onConflictDoNothing({ target: orderRefunds.id });
+      }
+      const [{ sum }] = await tx.select({ sum: sql<number>`coalesce(sum(${orderRefunds.amount}), 0)::int` }).from(orderRefunds).where(and(eq(orderRefunds.orderId, flagged.id), eq(orderRefunds.paymentId, input.paymentId), eq(orderRefunds.status, "processed")));
+      const refundedExtra = Math.max(sum, cumulative);
+      const target = input.paidAmount && input.paidAmount > 0 ? input.paidAmount : 0;
+      const doneExtra = target > 0 ? refundedExtra >= target : Boolean(input.refundId && single > 0);
+      if (doneExtra) {
+        await tx.update(orders).set({ alert: null, updatedAt: new Date() }).where(eq(orders.id, flagged.id));
+        await tx.insert(orderEvents).values({ orderId: flagged.id, status: flagged.status, note: `Extra payment ${input.paymentId} refunded (${rupees(refundedExtra)})${input.refundId ? ` [${input.refundId}]` : ""}.` });
+      }
+      return { changed: doneExtra, extraAlert: null as string | null, extraOrder: null as string | null };
+    }
+
+    let inserted = false;
+    if (input.refundId && single > 0) {
+      const [row] = await tx.insert(orderRefunds).values({ id: input.refundId, orderId: o.id, paymentId: input.paymentId, amount: single, status: "processed", arn: input.arn ?? null }).onConflictDoNothing({ target: orderRefunds.id }).returning({ id: orderRefunds.id });
+      inserted = Boolean(row);
+    }
+    const [{ sum }] = await tx.select({ sum: sql<number>`coalesce(sum(${orderRefunds.amount}), 0)::int` }).from(orderRefunds).where(and(eq(orderRefunds.orderId, o.id), eq(orderRefunds.paymentId, input.paymentId), eq(orderRefunds.status, "processed")));
+    const candidate = Math.max(sum, cumulative);
+    const cap = input.paidAmount && input.paidAmount > 0 ? Math.min(o.total, input.paidAmount) : o.total;
+    const excess = candidate > cap;
+    const next = Math.min(candidate, cap);
+
+    if (excess) {
+      const alertText = `Refund webhook reported ${rupees(candidate)} on ${input.paymentId}${input.refundId ? ` (${input.refundId})` : ""}, exceeding the order total of ${rupees(cap)}. Please verify in Razorpay.`;
+      await tx.update(orders).set({ alert: alertText, updatedAt: new Date() }).where(eq(orders.id, o.id));
+      if (next <= o.refunded) {
+        await tx.insert(orderEvents).values({ orderId: o.id, status: o.status, note: `Our team is reviewing a refund discrepancy (${rupees(candidate)} reported vs ${rupees(cap)} paid).` });
+        return { changed: false as const, extraAlert: alertText, extraOrder: o.number };
+      }
+      const full = next >= o.total;
+      await tx.update(orders).set({ refunded: next, ...(full && { paymentStatus: "refunded" as const }), updatedAt: new Date() }).where(eq(orders.id, o.id));
+      await tx.insert(orderEvents).values({ orderId: o.id, status: o.status, note: `${rupees(next)} of ${rupees(o.total)} refunded. Our team is reviewing a refund discrepancy.` });
+      return { changed: true as const, extraAlert: alertText, extraOrder: o.number };
+    }
+
+    if (next <= o.refunded) return { changed: false as const, extraAlert: null, extraOrder: null };
+    const full = next >= o.total;
+    await tx.update(orders).set({ refunded: next, ...(full && { paymentStatus: "refunded" as const }), updatedAt: new Date() }).where(eq(orders.id, o.id));
+    const refTag = inserted && input.refundId ? ` (${input.refundId}${input.arn ? `, ref ${input.arn}` : ""})` : "";
+    const note = full
+      ? `${rupees(next)} refunded${refTag}.`
+      : inserted && single > 0
+        ? `${rupees(single)} refunded (${rupees(next)} of ${rupees(o.total)} total)${refTag}.`
+        : `${rupees(next)} of ${rupees(o.total)} refunded.`;
+    await tx.insert(orderEvents).values({ orderId: o.id, status: o.status, note });
+    return { changed: true as const, extraAlert: null, extraOrder: null };
+  });
+
+  if (result.extraAlert && result.extraOrder) tellShop(`Check refund on ${result.extraOrder}`, result.extraAlert, `/admin/orders/${result.extraOrder}`);
+  return result;
+}
+
+/** Records a failed Razorpay refund so admins are alerted without altering the refunded total. */
+export async function recordRefundFailure(input: { refundId: string; paymentId: string; amount: number }) {
+  const db = await getDb();
+  const alertOrder = await db.transaction(async (tx) => {
+    const [o] = await tx.select().from(orders).where(eq(orders.razorpayPaymentId, input.paymentId)).for("update");
+    if (!o) return null;
+    const [row] = await tx.insert(orderRefunds).values({ id: input.refundId, orderId: o.id, paymentId: input.paymentId, amount: input.amount, status: "failed" }).onConflictDoNothing({ target: orderRefunds.id }).returning({ id: orderRefunds.id });
+    if (!row) return null;
+    const msg = `Refund ${input.refundId} of ${rupees(input.amount)} failed in Razorpay. Retry it from your Razorpay dashboard.`;
+    await tx.update(orders).set({ alert: msg, updatedAt: new Date() }).where(eq(orders.id, o.id));
+    await tx.insert(orderEvents).values({ orderId: o.id, status: o.status, note: `A refund of ${rupees(input.amount)} (${input.refundId}) could not be processed. Our team will retry.` });
+    return { number: o.number, msg };
+  });
+  if (alertOrder) tellShop(`Refund failed on ${alertOrder.number}`, alertOrder.msg, `/admin/orders/${alertOrder.number}`);
 }
 
 export async function getOrder(number: string) {

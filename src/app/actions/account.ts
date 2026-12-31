@@ -53,12 +53,14 @@ export async function forgot(_: State, f: FormData): Promise<State> {
   return { ok: "If that email has an account, a reset link is on its way. It expires in an hour." };
 }
 export async function reset(_: State, f: FormData): Promise<State> {
+  if (await limited(`reset:${await clientIp()}`, 15, 900)) return { error: "Too many tries. Wait 15 minutes and try again." };
   const r = v.password.safeParse(f.get("password"));
   if (!r.success) return { fields: { password: r.error.issues[0].message } };
   const db = await getDb();
   const [row] = await db.update(passwordResets).set({ usedAt: new Date() }).where(and(eq(passwordResets.tokenHash, sha256(String(f.get("token") ?? ""))), isNull(passwordResets.usedAt), gt(passwordResets.expiresAt, new Date()))).returning();
   if (!row) return { error: "This link has expired or was already used. Ask for a new one." };
   await db.update(users).set({ passwordHash: await hashPassword(r.data) }).where(eq(users.id, row.userId));
+  await db.delete(passwordResets).where(and(eq(passwordResets.userId, row.userId), isNull(passwordResets.usedAt)));
   await db.delete(sessions).where(eq(sessions.userId, row.userId)); // signs out every device
   await startSession(row.userId);
   redirect("/account");

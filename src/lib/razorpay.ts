@@ -18,7 +18,8 @@ async function call<T>(path: string, init?: { method: string; body?: unknown }):
 }
 /** Reads one order, only to see whether the keys are accepted. */
 export const testKeys = () => call<{ count: number }>("/orders?count=1");
-export type RzpPayment = { id: string; order_id: string; status: string; amount: number; currency: string };
+export type RzpPayment = { id: string; order_id: string; status: string; amount: number; currency: string; amount_refunded?: number };
+export type RzpRefund = { id: string; payment_id: string; amount: number; currency: string; status: string; acquirer_data?: { arn?: string | null; rrn?: string | null; utr?: string | null } | null };
 export const createRazorpayOrder = (amount: number, receipt: string) => call<{ id: string }>("/orders", { method: "POST", body: { amount, currency: "INR", receipt } });
 export const fetchPayment = (id: string) => call<RzpPayment>(`/payments/${encodeURIComponent(id)}`);
 export const orderPayments = (id: string) => call<{ items: RzpPayment[] }>(`/orders/${encodeURIComponent(id)}/payments`);

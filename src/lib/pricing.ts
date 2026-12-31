@@ -16,6 +16,7 @@ export function totals(lines: { price: number; qty: number }[], coupon?: CouponR
   const subtotal = lines.reduce((s, l) => s + l.price * l.qty, 0);
   let discount = coupon ? Math.round((subtotal * coupon.percent) / 10000) * 100 : 0; // whole rupees
   if (coupon?.maxDiscount != null) discount = Math.min(discount, coupon.maxDiscount);
+  discount = Math.max(0, Math.min(discount, subtotal));
   const after = subtotal - discount;
   const shipping = subtotal === 0 || after >= STORE.freeShippingFrom ? 0 : STORE.shippingFee;
   return { subtotal, discount, shipping, total: after + shipping };
