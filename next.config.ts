@@ -13,10 +13,11 @@ const csp = [
   `connect-src 'self' blob: data: https://*.razorpay.com${files}${dev ? " ws:" : ""}`,
   "frame-src https:",
   "worker-src 'self' blob:",
-  "object-src 'none'", "base-uri 'self'", "form-action 'self' https://*.razorpay.com", "frame-ancestors 'self'",
+  "object-src 'none'", "base-uri 'self'", "form-action 'self' https://*.razorpay.com", "frame-ancestors *",
 ].join("; ");
 
 const config: NextConfig = {
+  output: "standalone",
   serverExternalPackages: ["@electric-sql/pglite", "pg", "sharp", "nodemailer", "pdfkit", "@gltf-transform/core", "@gltf-transform/extensions", "@gltf-transform/functions", "meshoptimizer"],
   images: {
     formats: ["image/webp"],
@@ -41,7 +42,6 @@ const config: NextConfig = {
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Content-Security-Policy", value: csp },
           { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
-          { key: "X-Frame-Options", value: "SAMEORIGIN" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
         ],
