@@ -17,7 +17,8 @@ For full speed, use `npm run build` and then `npm start`. The dev server is noti
 | Command | What it does |
 | --- | --- |
 | `npm run admin:create -- you@mail.com a-long-password` | Adds an admin or resets one. Stop the server first if you use the embedded database. |
-| `npm run db:migrate` | Applies `db/schema.sql` without adding samples |
+| `npm run db:migrate` | Applies `db/schema.sql` safely (uses `DIRECT_URL` if set, otherwise `DATABASE_URL`) without adding samples |
+| `npm run db:seed:catalog` | Adds only missing sample products (by slug) and coupons (by code) without duplicates or overwrites |
 | `npm run meshy:check` | Checks the Meshy key and shows your credits. Uses none. |
 | `npm run cod:check` | Checks the shop's location settings. Add `-- "street" "city" "state" "PIN"` to measure an address. |
 | `npm run razorpay:check` | Checks that Razorpay accepts your keys. Free, creates nothing. |
@@ -34,15 +35,15 @@ Copy `.env.example` to `.env.local`. Every line is explained there. Restart the 
 
 | Service | Variables | Until you add them |
 | --- | --- | --- |
-| PostgreSQL (Supabase, Neon, Railway) | `DATABASE_URL` | Embedded database, for development only |
+| Supabase PostgreSQL (Vercel) | `DATABASE_URL` (pooler `:6543`), `DIRECT_URL` (CLI `:5432`) | Embedded PGlite database, for local development only |
 | Razorpay | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Online payment is switched off. Without cash on delivery either, nobody can order. |
 | Cash on delivery within 5 km | `SHOP_LATITUDE`, `SHOP_LONGITUDE`, `COD_RADIUS_KM`, `GOOGLE_MAPS_API_KEY` | Cash on delivery is off for everyone |
 | Email (any SMTP) | `SMTP_*`, `MAIL_FROM` | Emails are listed in Admin > Emails and printed in the terminal, not sent |
 | WhatsApp invoices | `WHATSAPP_*` | Customers aren't asked about WhatsApp. Invoices go out by email. |
 | GST on invoices | `GSTIN`, `GST_LEGAL_NAME`, `GST_RATES`, `GST_HSN` | Invoices show no GST |
 | Meshy (AI 3D from photos) | `MESHY_API_KEY` | Products publish with photos. The admin says that 3D isn't connected and shows the steps. |
-| S3-compatible Storage (R2, S3, B2, MinIO, Railway) | `S3_BUCKET`, `S3_PRIVATE_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_PUBLIC_URL` | Falls back to Supabase Storage or local disk (`DATA_DIR`, default `.data/`) |
-| Supabase Storage | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_BUCKET`, `SUPABASE_PRIVATE_BUCKET` | Uploads are saved in `.data/uploads`, invoices in `.data/invoices`, and originals in `.data/originals` |
+| Supabase Storage (Vercel) | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_BUCKET`, `SUPABASE_PRIVATE_BUCKET` | Uploads fail on Vercel until configured; locally uses `.data/` |
+| S3-compatible Storage (alternative) | `S3_BUCKET`, `S3_PRIVATE_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_PUBLIC_URL` | Falls back to Supabase Storage or local disk (`DATA_DIR`, default `.data/`) |
 
 ### Razorpay test mode
 
@@ -329,6 +330,28 @@ Customers can leave feedback without creating an account at **`/reviews`** (perm
   - *Connection timeout / `503` on `/api/health`* → Verify the Postgres service is running, the reference name matches `${{<ServiceName>.DATABASE_URL}}`, and firewall/private networking is enabled.
   - *SSL error on external Postgres* → Add `?sslmode=require` to `DATABASE_URL` or set `DATABASE_CA` to your provider's CA certificate.
   - *Local PGlite lock error* → Stop `npm run dev` before running `npm run db:migrate` or `npm run admin:create` against `.data/postgres`.
+
+## Vercel + Supabase Setup (Recommended)
+
+- **Database URLs (server-only):**
+  - `DATABASE_URL` (runtime on Vercel): Supabase **Transaction Pooler** URI (`*.pooler.supabase.com:6543`, `?sslmode=require`). `pg` uses unnamed parameterized queries by default, so it works safely with transaction pooling. Pool max defaults automatically to `1` per Vercel function on port `6543`.
+  - `DIRECT_URL` (CLI migrations only): Supabase **Session / Direct** URI (port `5432`). Used automatically by `npm run db:migrate`, `npm run db:seed:catalog`, and `npm run admin:create` when present.
+- **Storage buckets (server-only, no `NEXT_PUBLIC_` vars needed):**
+  - Create a **Public** bucket named `thread-den` (`SUPABASE_BUCKET=thread-den`) for product photos & GLB models.
+  - Create a separate **Private** bucket named `thread-den-private` (`SUPABASE_PRIVATE_BUCKET=thread-den-private`) for customer invoices and untouched originals. Never reuse the public bucket name for private files.
+  - Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` as server-only Vercel environment variables (never expose the service role key to the browser).
+- **Safe migration & catalog seeding (never overwrites existing data):**
+  ```bash
+  # 1. Create/update all 27 tables, indexes, constraints & RLS (idempotent, preserves all existing rows)
+  npm run db:migrate
+
+  # 2. Add only missing sample products (by slug) and coupons (by code) — zero duplicates, zero overwrites
+  npm run db:seed:catalog
+
+  # 3. Create/reset your admin login
+  npm run admin:create -- you@domain.com "<strong-password-10+-chars>"
+  ```
+- **Scheduled sweep on Vercel:** Call `GET https://<your-domain>/api/cron/sweep` with `Authorization: Bearer <CRON_SECRET>`. Vercel Hobby allows cron once per day; for every-10-minute sweeps, use an external scheduler (cron-job.org / GitHub Actions / Upstash QStash) or Vercel Pro Cron.
 
 ## Going live
 

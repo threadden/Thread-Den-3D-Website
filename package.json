@@ -8,6 +8,7 @@
     "start": "next start -p 3000 -H 0.0.0.0",
     "setup": "tsx scripts/setup.ts",
     "db:migrate": "tsx scripts/setup.ts --migrate-only",
+    "db:seed:catalog": "tsx scripts/setup.ts --seed-missing",
     "admin:create": "tsx scripts/create-admin.ts",
     "cod:check": "tsx scripts/check-cod.ts",
     "invoice:preview": "tsx scripts/preview-invoice.ts",

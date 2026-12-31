@@ -14,7 +14,33 @@ export const UPLOAD_DIR = path.join(/* turbopackIgnore: true */ DATA, "uploads")
 const ORIGINALS = path.join(/* turbopackIgnore: true */ DATA, "originals");
 const PRIVATE = path.join(/* turbopackIgnore: true */ DATA, "invoices");
 
-if (process.env.RAILWAY_ENVIRONMENT && !s3Config() && !process.env.SUPABASE_URL && !process.env.DATA_DIR) {
+function supabaseConfig() {
+  const url = process.env.SUPABASE_URL?.trim().replace(/\/+$/, "");
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  const bucket = process.env.SUPABASE_BUCKET?.trim() || "thread-den";
+  const privateBucket = process.env.SUPABASE_PRIVATE_BUCKET?.trim() || undefined;
+  return { url: url || undefined, key: key || undefined, bucket, privateBucket };
+}
+
+function safeSupabasePrivateBucket() {
+  const s = supabaseConfig();
+  if (!s.url || !s.key) return null;
+  if (!s.privateBucket) {
+    if (process.env.VERCEL || process.env.RAILWAY_ENVIRONMENT) {
+      console.warn("[storage] Set SUPABASE_PRIVATE_BUCKET to a separate private bucket to store invoices and original uploads securely.");
+    }
+    return null;
+  }
+  if (s.privateBucket === s.bucket) {
+    console.error("[storage] SUPABASE_PRIVATE_BUCKET must be different from the public SUPABASE_BUCKET. Refusing to store private files in a public bucket.");
+    return null;
+  }
+  return { url: s.url, key: s.key, bucket: s.privateBucket };
+}
+
+if (process.env.VERCEL && !s3Config() && (!supabaseConfig().url || !supabaseConfig().key)) {
+  console.warn("[storage] Running on Vercel without Supabase Storage (SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY) or S3 storage. Persistent uploads and private invoices are disabled.");
+} else if (process.env.RAILWAY_ENVIRONMENT && !s3Config() && !supabaseConfig().url && !process.env.DATA_DIR) {
   console.warn("[storage] Running on Railway without S3_BUCKET, SUPABASE_URL, or a persistent volume DATA_DIR. Uploaded files and saved PDFs may be lost on redeploy.");
 }
 
@@ -39,14 +65,15 @@ function privateS3Bucket() {
 /** Untouched originals. Never served publicly; stored in a private bucket/prefix or private local directory. */
 async function keepOriginal(name: string, body: Buffer, type: string) {
   const priv = privateS3Bucket();
-  const { SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: key, SUPABASE_PRIVATE_BUCKET: bucket } = process.env;
+  const supaPriv = safeSupabasePrivateBucket();
   try {
     if (priv) {
       await s3Put(priv.cfg, priv.bucket, `originals/${name}`, body, type);
-    } else if (url && key) {
-      if (!bucket) return null;
-      const r = await fetch(`${url}/storage/v1/object/${bucket}/${name}`, { method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": type }, body: new Uint8Array(body), signal: AbortSignal.timeout(20_000) });
+    } else if (supaPriv) {
+      const r = await fetch(`${supaPriv.url}/storage/v1/object/${supaPriv.bucket}/originals/${name}`, { method: "POST", headers: { Authorization: `Bearer ${supaPriv.key}`, "Content-Type": type }, body: new Uint8Array(body), signal: AbortSignal.timeout(20_000) });
       if (!r.ok) throw new Error(`Supabase answered ${r.status}`);
+    } else if (supabaseConfig().url || process.env.VERCEL) {
+      return null; // never write private originals to ephemeral serverless disk or public buckets
     } else {
       await mkdir(ORIGINALS, { recursive: true });
       await writeFile(safeJoin(ORIGINALS, name), body, { mode: 0o600 });
@@ -66,10 +93,11 @@ export async function savePrivate(name: string, body: Buffer, type: string) {
     await s3Put(priv.cfg, priv.bucket, `invoices/${safeName}`, body, type);
     return `s3:invoices/${safeName}`;
   }
-  const { SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: key, SUPABASE_PRIVATE_BUCKET: bucket } = process.env;
-  if (url && key) {
-    if (!bucket) return null;
-    const r = await fetch(`${url}/storage/v1/object/${bucket}/invoices/${safeName}`, { method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": type, "x-upsert": "true" }, body: new Uint8Array(body), signal: AbortSignal.timeout(15_000) });
+  const supa = supabaseConfig();
+  if (supa.url && supa.key) {
+    const supaPriv = safeSupabasePrivateBucket();
+    if (!supaPriv) return null;
+    const r = await fetch(`${supaPriv.url}/storage/v1/object/${supaPriv.bucket}/invoices/${safeName}`, { method: "POST", headers: { Authorization: `Bearer ${supaPriv.key}`, "Content-Type": type, "x-upsert": "true" }, body: new Uint8Array(body), signal: AbortSignal.timeout(15_000) });
     if (!r.ok) throw new Error(`Supabase answered ${r.status}`);
     return `supabase:invoices/${safeName}`;
   }
@@ -90,9 +118,9 @@ export async function readPrivate(file: string) {
     return s3Get(priv.cfg, priv.bucket, file.slice(3));
   }
   if (file.startsWith("supabase:")) {
-    const { SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: key, SUPABASE_PRIVATE_BUCKET: bucket } = process.env;
-    if (!url || !key || !bucket) throw new Error("Supabase private storage is not configured.");
-    const r = await fetch(`${url}/storage/v1/object/authenticated/${bucket}/${file.slice(9)}`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15_000), cache: "no-store" });
+    const supaPriv = safeSupabasePrivateBucket();
+    if (!supaPriv) throw new Error("Supabase private storage is not configured.");
+    const r = await fetch(`${supaPriv.url}/storage/v1/object/authenticated/${supaPriv.bucket}/${file.slice(9)}`, { headers: { Authorization: `Bearer ${supaPriv.key}` }, signal: AbortSignal.timeout(15_000), cache: "no-store" });
     if (!r.ok) throw new Error(`Supabase answered ${r.status}`);
     return Buffer.from(await r.arrayBuffer());
   }
@@ -101,7 +129,7 @@ export async function readPrivate(file: string) {
 
 /** Is this one of our own stored files? Anything else in a form is refused. */
 export function isStored(url: string, ext: "webp" | "glb") {
-  const { SUPABASE_URL: base, SUPABASE_BUCKET: bucket = "thread-den" } = process.env;
+  const { url: base, bucket } = supabaseConfig();
   const s3Pub = s3Config()?.publicUrl;
   let name = "";
   if (url.startsWith("/uploads/")) name = url.slice(9);
@@ -115,7 +143,7 @@ export async function readPublicUpload(name: string): Promise<Buffer> {
   if (!/^[0-9a-f-]{36}\.(webp|glb)$/.test(name)) throw new UserError("Not found", 404);
   const s3 = s3Config();
   if (s3) return s3Get(s3, s3.bucket, `uploads/${name}`);
-  const { SUPABASE_URL: url, SUPABASE_BUCKET: bucket = "thread-den" } = process.env;
+  const { url, bucket } = supabaseConfig();
   if (url) {
     const r = await fetch(`${url}/storage/v1/object/public/${bucket}/${name}`, { signal: AbortSignal.timeout(25_000) });
     if (!r.ok) throw new Error(`Supabase answered ${r.status}`);
@@ -137,7 +165,7 @@ export async function readStored(url: string) {
   if (s3?.publicUrl && url.startsWith(`${s3.publicUrl}/uploads/`)) {
     return s3Get(s3, s3.bucket, `uploads/${path.basename(url)}`);
   }
-  const { SUPABASE_URL: base, SUPABASE_BUCKET: bucket = "thread-den" } = process.env;
+  const { url: base, bucket } = supabaseConfig();
   if (base && url.startsWith(`${base}/storage/v1/object/public/${bucket}/`)) {
     const r = await fetch(url, { signal: AbortSignal.timeout(30_000) });
     if (!r.ok) throw new Error(`Storage answered ${r.status}`);
@@ -158,11 +186,14 @@ async function put(name: string, body: Buffer, type: string) {
     }
     return s3.publicUrl ? `${s3.publicUrl}/uploads/${safeName}` : `/uploads/${safeName}`;
   }
-  const { SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: key, SUPABASE_BUCKET: bucket = "thread-den" } = process.env;
+  const { url, key, bucket } = supabaseConfig();
   if (url && key) {
     const r = await fetch(`${url}/storage/v1/object/${bucket}/${safeName}`, { method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": type, "Cache-Control": "max-age=31536000" }, body: new Uint8Array(body), signal: AbortSignal.timeout(25_000) });
     if (!r.ok) throw new UserError(`Supabase Storage refused the upload (${r.status}). Check the bucket name and that it is public.`);
     return `${url}/storage/v1/object/public/${bucket}/${safeName}`;
+  }
+  if (process.env.VERCEL) {
+    throw new UserError("Configure SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY (or S3 storage) in Vercel before uploading files.", 503);
   }
   await mkdir(UPLOAD_DIR, { recursive: true });
   await writeFile(safeJoin(UPLOAD_DIR, safeName), body);

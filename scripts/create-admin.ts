@@ -6,7 +6,7 @@ if (!email || !password || password.length < 10) { console.error("Usage: npm run
 async function main() {
   const { getHandle } = await import("../src/db/index");
   const { ensureAdmin } = await import("../src/db/seed");
-  const h = await getHandle();
+  const h = await getHandle({ direct: true });
   await ensureAdmin(h.db, email, password);
   await h.close();
   console.log(`${email} can now sign in at /login and open /admin.`);

@@ -6,11 +6,15 @@ for (const f of [".env.local", ".env"]) if (existsSync(f)) process.loadEnvFile(f
 
 async function main() {
   const { getHandle, readSchema, schema } = await import("../src/db/index");
-  const { seedIfEmpty, ensureAdmin } = await import("../src/db/seed");
-  const h = await getHandle();
+  const { seedCatalogIfMissing, seedIfEmpty, ensureAdmin } = await import("../src/db/seed");
+  const h = await getHandle({ direct: true });
   await h.exec(readSchema());
-  console.log(process.env.DATABASE_URL ? "Connected to your PostgreSQL database." : "Using the embedded database in .data/postgres.");
-  if (!process.argv.includes("--migrate-only")) {
+  const mode = process.env.DIRECT_URL ? "DIRECT_URL" : process.env.DATABASE_URL ? "DATABASE_URL" : "";
+  console.log(mode ? `Connected to your PostgreSQL database via ${mode}.` : "Using the embedded database in .data/postgres.");
+  if (process.argv.includes("--seed-missing")) {
+    const res = await seedCatalogIfMissing(h.db);
+    console.log(`Catalog sync complete: ${res.addedProducts} product(s) added, ${res.skippedProducts} existing skipped, ${res.addedCoupons} coupon(s) added.`);
+  } else if (!process.argv.includes("--migrate-only")) {
     await seedIfEmpty(h.db);
     console.log("Catalogue is in place.");
     const admins = await h.db.select().from(schema.users).where(eq(schema.users.role, "admin"));

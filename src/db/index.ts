@@ -9,21 +9,29 @@ type Handle = { db: Db; exec: (sql: string) => Promise<unknown>; close: () => Pr
 const root = process.cwd();
 const store = globalThis as unknown as { __tdb?: Promise<Handle> };
 
-async function connect(): Promise<Handle> {
-  const url = process.env.DATABASE_URL;
+async function connect(opts?: { direct?: boolean }): Promise<Handle> {
+  const url = (opts?.direct ? process.env.DIRECT_URL : undefined) || process.env.DATABASE_URL;
   if (url) {
     const { Pool } = await import("pg");
     const { drizzle } = await import("drizzle-orm/node-postgres");
     let host = "";
-    try { host = new URL(url).hostname.toLowerCase(); } catch {}
+    let port = "";
+    try {
+      const parsed = new URL(url);
+      host = parsed.hostname.toLowerCase();
+      port = parsed.port;
+    } catch {}
+    const isSupabasePooler = host.endsWith(".pooler.supabase.com") && port === "6543";
     const noTlsByDefault = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]" || host.endsWith(".railway.internal");
     const ssl = noTlsByDefault || /[?&]sslmode=/i.test(url)
       ? undefined
       : process.env.DATABASE_CA
         ? { ca: process.env.DATABASE_CA.replace(/\\n/g, "\n"), rejectUnauthorized: true }
         : { rejectUnauthorized: false };
+    const defaultMax = process.env.VERCEL ? (isSupabasePooler ? 1 : 2) : 8;
     const rawMax = Number(process.env.PG_POOL_MAX);
-    const max = Number.isInteger(rawMax) && rawMax >= 1 && rawMax <= 50 ? rawMax : 8;
+    const max = Number.isInteger(rawMax) && rawMax >= 1 && rawMax <= 50 ? rawMax : defaultMax;
+    // node-postgres (pg) uses unnamed parameterized queries by default, so it is safe with Supabase Transaction Pooler (port 6543).
     const pool = new Pool({
       connectionString: url,
       max,
@@ -58,7 +66,8 @@ export function readSchema() {
   return readFileSync(path.join(/* turbopackIgnore: true */ root, "db", "schema.sql"), "utf8");
 }
 
-export function getHandle() {
+export function getHandle(opts?: { direct?: boolean }) {
+  if (opts?.direct) return connect({ direct: true });
   store.__tdb ??= connect().catch((e) => {
     store.__tdb = undefined;
     throw e;
