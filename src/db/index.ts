@@ -14,8 +14,27 @@ async function connect(): Promise<Handle> {
   if (url) {
     const { Pool } = await import("pg");
     const { drizzle } = await import("drizzle-orm/node-postgres");
-    const local = /@(localhost|127\.0\.0\.1)/.test(url);
-    const pool = new Pool({ connectionString: url, max: 8, ssl: local || /sslmode=/.test(url) ? undefined : process.env.DATABASE_CA ? { ca: process.env.DATABASE_CA.replace(/\\n/g, "\n"), rejectUnauthorized: true } : { rejectUnauthorized: false } });
+    let host = "";
+    try { host = new URL(url).hostname.toLowerCase(); } catch {}
+    const noTlsByDefault = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]" || host.endsWith(".railway.internal");
+    const ssl = noTlsByDefault || /[?&]sslmode=/i.test(url)
+      ? undefined
+      : process.env.DATABASE_CA
+        ? { ca: process.env.DATABASE_CA.replace(/\\n/g, "\n"), rejectUnauthorized: true }
+        : { rejectUnauthorized: false };
+    const rawMax = Number(process.env.PG_POOL_MAX);
+    const max = Number.isInteger(rawMax) && rawMax >= 1 && rawMax <= 50 ? rawMax : 8;
+    const pool = new Pool({
+      connectionString: url,
+      max,
+      ssl,
+      connectionTimeoutMillis: 10_000,
+      idleTimeoutMillis: 30_000,
+      query_timeout: 15_000,
+    });
+    pool.on("error", (err) => {
+      console.error("[db] Idle PostgreSQL client error:", err.message);
+    });
     return { db: drizzle(pool, { schema }) as unknown as Db, exec: (q) => pool.query(q), close: () => pool.end() };
   }
   if (process.env.VERCEL || (process.env.RAILWAY_ENVIRONMENT && !process.env.PGLITE_DIR)) {

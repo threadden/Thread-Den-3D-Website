@@ -293,6 +293,43 @@ Customers can leave feedback without creating an account at **`/reviews`** (perm
 - **Database migration:** Run `npm run db:migrate` after updating. It safely adds moderation/guest columns (`status`, `guest_name`, `order_id`, `order_number`, `guest_contact_hash`, `moderated_by`, `moderated_at`, `updated_at`), makes `user_id` nullable for guest reviews, adds a unique index per `(product_id, order_id)`, and creates `review_audit_logs` without overwriting or auto-publishing existing reviews.
 - **Duplicate & spam protection:** One review per `(product_id, order_id)` is enforced at the DB level (`409` on duplicate), plus a hidden honeypot field and rate limiting per IP and per order number.
 
+## Database (Local & Railway PostgreSQL)
+
+- **Technology:** PostgreSQL managed with **Drizzle ORM** (`src/db/schema.ts`) and an idempotent SQL schema (`db/schema.sql`). There is no separate `drizzle.config.ts` or migration folder — `npm run db:migrate` applies `db/schema.sql` safely in place.
+- **Local / preview mode:** When `DATABASE_URL` is unset (and not running on Vercel or Railway without `PGLITE_DIR`), the app automatically uses embedded **PGlite** (`@electric-sql/pglite`) stored in `.data/postgres`. It is strictly for development and preview — never production.
+- **Railway PostgreSQL setup:**
+  1. Open your Thread Den project in [Railway](https://railway.app).
+  2. Click **+ New > Database > Add PostgreSQL** and wait for provisioning to turn green.
+  3. Open your **web service > Variables** and add a reference variable matching your PostgreSQL service name (usually `Postgres`):
+     ```env
+     DATABASE_URL=${{Postgres.DATABASE_URL}}
+     ```
+  4. Optional tuning: `PG_POOL_MAX` (default `8`, range `1–50`) and `DATABASE_CA` (PEM certificate for strict TLS verification against external managed Postgres). Private `.railway.internal` hosts skip TLS automatically unless `sslmode=` is set in the URL.
+  5. Connection timeouts (`10s` connect, `30s` idle, `15s` query) and idle client error handling are built into `src/db/index.ts`.
+  6. Never commit real credentials or place them in `.env.example`. `.env` and `.env.local` are excluded via `.gitignore`.
+- **Migrations & schema updates:**
+  ```bash
+  npm run db:migrate   # applies db/schema.sql safely (keeps all existing data)
+  npm run setup        # migrates + seeds empty catalog + creates initial admin if none exists
+  ```
+  All statements in `db/schema.sql` are idempotent (`create table if not exists`, `add column if not exists`, `create index if not exists`) and never drop tables or overwrite orders/customers.
+- **Health check:** `GET /api/health` runs `SELECT 1` against the configured database and returns `200 {"ok":true}` when healthy or `503 {"ok":false}` when unreachable (with `Cache-Control: no-store`, never exposing credentials or internals).
+- **Backup & restore:**
+  - **Railway backups:** Enable scheduled backups/snapshots inside your Railway PostgreSQL service settings.
+  - **Manual backup:**
+    ```bash
+    pg_dump --format=custom --no-owner --no-privileges "$DATABASE_PUBLIC_URL" -f thread-den-backup.dump
+    ```
+  - **Manual restore (into a target empty/staging DB first to verify):**
+    ```bash
+    pg_restore --no-owner --no-privileges --clean --if-exists -d "$TARGET_DATABASE_URL" thread-den-backup.dump
+    ```
+- **Troubleshooting:**
+  - *"Set DATABASE_URL: the embedded database only works locally..."* → You deployed to Railway/Vercel without setting `DATABASE_URL`. Add `${{Postgres.DATABASE_URL}}` and redeploy.
+  - *Connection timeout / `503` on `/api/health`* → Verify the Postgres service is running, the reference name matches `${{<ServiceName>.DATABASE_URL}}`, and firewall/private networking is enabled.
+  - *SSL error on external Postgres* → Add `?sslmode=require` to `DATABASE_URL` or set `DATABASE_CA` to your provider's CA certificate.
+  - *Local PGlite lock error* → Stop `npm run dev` before running `npm run db:migrate` or `npm run admin:create` against `.data/postgres`.
+
 ## Going live
 
 1. Run the shop behind a host's proxy (Vercel, Railway, Render, nginx). Set `TRUSTED_PROXIES` if there is more than one, or rate limits can't tell visitors apart.
