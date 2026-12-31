@@ -1,0 +1,121 @@
+@import "tailwindcss";
+@import "@fontsource-variable/archivo/standard.css";
+
+/* Only the rupee sign, 2 KB. Without this every price pulls in an 84 KB font for one character. */
+@font-face { font-family: "TD Rupee"; src: url("../fonts/rupee.woff2") format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; unicode-range: U+20B9; }
+
+/* The wall is neutral and the type is black. Only the clothes bring colour. */
+@theme {
+  --color-wall: #e3e0d9;
+  --color-lit: #e9e6df; /* the wall in direct sun; the 3D scene lays shade over it */
+  --color-paper: #f2f0eb;
+  --color-ink: #000000;
+  --color-smoke: #5d5952;
+  --color-line: #c6c2b8;
+  --color-chalk: #efece4;
+  --color-alert: #7b2d26;
+  --font-sans: "TD Rupee", "Archivo Variable", "Archivo", Helvetica, Arial, sans-serif;
+  --ease-cloth: cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+@layer base {
+  html { background: var(--color-wall); color: var(--color-ink); -webkit-text-size-adjust: 100%; }
+  body { font-family: var(--font-sans); font-size: 1rem; line-height: 1.5; font-stretch: 100%; -webkit-font-smoothing: antialiased; overflow-x: clip; }
+  h1, h2, h3, h4 { text-wrap: balance; }
+  p { text-wrap: pretty; }
+  button, [role="button"], summary, label[for], select { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+  ::selection { background: #000; color: var(--color-wall); }
+  dialog { color: inherit; }
+}
+@layer components {
+  /* Display type is set wide, like cloth pulled taut */
+  .display { font-stretch: 125%; font-weight: 620; line-height: 0.92; letter-spacing: -0.035em; }
+  .title { font-stretch: 116%; font-weight: 600; line-height: 1.02; letter-spacing: -0.025em; }
+  .stretch { font-stretch: var(--w, 125%); font-weight: 620; line-height: 0.94; letter-spacing: -0.035em; white-space: nowrap; will-change: font-stretch; }
+  .wrap { padding-inline: clamp(1rem, 3.2vw, 3.25rem); }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.6rem; min-height: 3.25rem; padding: 0 1.6rem; font-weight: 560; font-stretch: 108%; background: #000; color: var(--color-chalk); border: 1px solid #000; transition: background-color 0.25s, color 0.25s, border-color 0.25s; white-space: nowrap; }
+  .btn:hover:not(:disabled) { background: transparent; color: #000; }
+  .btn:disabled { background: var(--color-line); border-color: var(--color-line); color: var(--color-smoke); }
+  .btn-line { background: transparent; color: #000; }
+  .btn-line:hover:not(:disabled) { background: #000; color: var(--color-chalk); }
+  .on-dark .btn { background: var(--color-chalk); border-color: var(--color-chalk); color: #000; }
+  .on-dark .btn:hover:not(:disabled) { background: transparent; color: var(--color-chalk); }
+  .on-dark .btn-line { background: transparent; color: var(--color-chalk); }
+  .on-dark .btn-line:hover:not(:disabled) { background: var(--color-chalk); color: #000; }
+  .link { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.28em; transition: text-underline-offset 0.25s var(--ease-cloth); }
+  .link:hover { text-underline-offset: 0.45em; }
+  /* a line drawn through on hover, like a stitch being pulled */
+  .thread { background: linear-gradient(currentColor, currentColor) 0 100% / 0 1px no-repeat; padding-bottom: 0.12em; transition: background-size 0.5s var(--ease-cloth); }
+  :is(a, button):is(:hover, :focus-visible) .thread { background-size: 100% 1px; }
+  .field { display: block; width: 100%; min-height: 3.1rem; padding: 0.7rem 0.9rem; background: var(--color-paper); border: 1px solid #8f8a80; color: #000; font-size: 1rem; border-radius: 0; }
+  .field:focus { outline: 2px solid #000; outline-offset: -1px; border-color: #000; }
+  .field[aria-invalid="true"] { border-color: var(--color-alert); }
+  textarea.field { min-height: 7rem; }
+  select.field { appearance: none; background-image: linear-gradient(45deg, transparent 50%, #000 50%), linear-gradient(-45deg, transparent 50%, #000 50%); background-position: calc(100% - 1.15rem) 55%, calc(100% - 0.8rem) 55%; background-size: 0.36rem 0.36rem; background-repeat: no-repeat; padding-right: 2.2rem; }
+  .rule { border-top: 1px solid var(--color-line); }
+}
+/* running stitch, used for progress and dividers that mean "connected" */
+.stitch { height: 2px; background: repeating-linear-gradient(90deg, currentColor 0 10px, transparent 10px 16px); }
+@keyframes sway { 0%, 100% { transform: rotate(-1.6deg); } 50% { transform: rotate(1.6deg); } }
+@keyframes drop { from { transform: translateY(-130%) rotate(-7deg); } }
+@keyframes page { from { opacity: 0.01; } } /* not 0: browsers ignore pictures that start fully invisible when they measure loading */
+@keyframes pull { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes stretchin { from { font-stretch: 62%; } to { font-stretch: 125%; } }
+@keyframes rise { from { transform: translateY(105%); } }
+@keyframes stitching { to { background-position-x: 16px; } }
+.page { animation: page 0.45s ease-out; }
+/* Slides over the pinned 3D stage. Not quite opaque: Chrome drops the canvas underneath an opaque layer. */
+.over { background: rgb(242 240 235 / 0.996); box-shadow: 0 -30px 60px -30px rgb(0 0 0 / 0.28); }
+.tag { transform-origin: 50% 0; animation: drop 0.7s var(--ease-cloth) backwards, sway 4.5s ease-in-out 0.7s 2; }
+.rise { animation: rise 0.6s var(--ease-cloth) backwards; }
+.pulled { animation: stretchin 1.5s var(--ease-cloth) backwards; }
+.working { animation: stitching 0.5s linear infinite; }
+/* Homepage showcases: the piece leaving and the piece arriving overlap, so the wall is never empty. --d is 1 forwards, -1 back. */
+.show-in { z-index: 2; animation: showin 0.95s var(--ease-cloth) backwards; }
+.show-out { z-index: 1; animation: showout 0.7s cubic-bezier(0.5, 0, 0.6, 1) forwards; }
+.show-zoom { animation: showzoom 6s linear forwards; }
+.show-clock { transform-origin: 0 50%; animation: showclock 5s linear forwards; }
+.show-text { animation: showtext 0.6s 0.15s ease-out backwards; }
+.show-words > * { animation: showwords 0.7s var(--ease-cloth) backwards; }
+.show-words > :nth-child(2) { animation-delay: 0.07s; }
+.show-words > :nth-child(3) { animation-delay: 0.14s; }
+[data-held] :is(.show-clock, .show-zoom) { animation-play-state: paused; }
+@keyframes showin { from { opacity: 0; transform: translateX(calc(var(--d) * 14%)) scale(0.96); } }
+@keyframes showout { to { opacity: 0; transform: translateX(calc(var(--d) * -10%)) scale(1.02); visibility: hidden; } }
+@keyframes showzoom { from { transform: scale(0.985); } to { transform: scale(1.02); } }
+@keyframes showclock { from { transform: scaleX(0); } }
+@keyframes showtext { from { opacity: 0; } }
+@keyframes showwords { from { opacity: 0; transform: translateX(calc(var(--d, 1) * 1.5rem)); } }
+/* Thread Den loader: the mark breathes, a needle pulls thread along the line */
+.loader-mark { animation: page 0.6s ease-out backwards, breathe 2.6s ease-in-out 0.6s infinite; }
+.loader-word { animation: page 0.8s 0.25s ease-out backwards; }
+.loader-line, .route-line { --needle: 1.1rem; position: relative; display: block; height: 1px; overflow: hidden; }
+.loader-line::before { content: ""; position: absolute; inset: 0; background: currentColor; opacity: 0.22; }
+.loader-line i, .loader-line b, .route-line i, .route-line b { position: absolute; top: 0; left: 0; height: 100%; width: 100%; will-change: transform; }
+.loader-line i { background: currentColor; transform-origin: 0 50%; animation: pullthread 1.7s cubic-bezier(0.6, 0, 0.2, 1) infinite; }
+.loader-line b { animation: needle 1.7s cubic-bezier(0.6, 0, 0.2, 1) infinite; }
+.loader-line { height: 3px; }
+.loader-line::before, .loader-line i { top: 1px; height: 1px; bottom: auto; }
+.loader-line b::after, .route-line b::after { content: ""; position: absolute; top: 0; left: calc(var(--needle) * -1); width: var(--needle); height: 100%; background: currentColor; border-radius: 0 99px 99px 0; }
+.loader-line[data-known] i { animation: none; transform: scaleX(var(--p)); transition: transform 0.35s ease-out; }
+.loader-line[data-known] b { animation: none; transform: translateX(calc(var(--p) * 100%)); transition: transform 0.35s ease-out; }
+@keyframes breathe { 50% { opacity: 0.5; } }
+@keyframes pullthread { 0% { transform: scaleX(0); transform-origin: 0 50%; } 55% { transform: scaleX(1); transform-origin: 0 50%; } 55.01% { transform: scaleX(1); transform-origin: 100% 50%; } 100% { transform: scaleX(0); transform-origin: 100% 50%; } }
+@keyframes needle { 0% { transform: translateX(0); } 55%, 100% { transform: translateX(108%); } }
+.pic-wait { animation: page 0.4s 0.3s ease-out backwards; }
+.route-line { position: fixed; inset: 0 0 auto; z-index: 65; height: 2px; color: #fff; mix-blend-mode: difference; pointer-events: none; opacity: 0; transition: opacity 0.25s; }
+.route-line i { background: currentColor; transform-origin: 0 50%; transform: scaleX(0); }
+.route-line[data-on="go"], .route-line[data-on="end"] { opacity: 1; }
+.route-line[data-on="go"] i { animation: pullthread 1.9s cubic-bezier(0.6, 0, 0.2, 1) infinite; }
+.route-line[data-on="go"] b { animation: needle 1.9s cubic-bezier(0.6, 0, 0.2, 1) infinite; }
+.route-line[data-on="end"] i { transform: scaleX(1); transition: transform 0.3s ease-out; }
+.route-line[data-on=""] { transition: opacity 0.25s; }
+.no-bar { scrollbar-width: none; }
+.no-bar::-webkit-scrollbar { display: none; }
+html.lenis, html.lenis body { height: auto; }
+.lenis.lenis-smooth { scroll-behavior: auto !important; }
+.lenis.lenis-stopped { overflow: clip; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}

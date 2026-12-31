@@ -1,0 +1,3 @@
+import Link from "next/link";
+import { Wordmark } from "@/components/brand/logo";
+export default function NotFound() { return <main className="wrap flex min-h-svh flex-col justify-between py-8"><Link href="/" aria-label="Thread Den, home"><Wordmark className="h-5 w-auto" /></Link><div><h1 className="display text-[15vw] md:text-[11vw]">Loose<br />thread</h1><p className="mt-6 max-w-[40ch] text-lg">This page doesn&apos;t exist, or it has moved. The rail is still where you left it.</p><div className="mt-6 flex gap-3"><Link href="/shop" className="btn">Shop everything</Link><Link href="/" className="btn btn-line">Go home</Link></div></div><span /></main>; }

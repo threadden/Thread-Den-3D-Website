@@ -1,0 +1,6 @@
+import { desc } from "drizzle-orm";
+import { H, day } from "@/components/admin/ui";
+import { getDb, schema as s } from "@/db";
+import { requireAdmin } from "@/lib/auth";
+export const metadata = { title: "Messages" };
+export default async function P() { await requireAdmin(); const db = await getDb(); const [m, n] = await Promise.all([db.select().from(s.contactMessages).orderBy(desc(s.contactMessages.createdAt)).limit(200), db.select().from(s.newsletter).orderBy(desc(s.newsletter.createdAt))]); return <><H title="Messages" /><div className="grid gap-12 xl:grid-cols-[1fr_22rem]"><ul>{m.map((x) => <li key={x.id} className="border-t border-line py-5"><p className="flex justify-between gap-4"><b className="font-semibold">{x.name}</b><span className="text-smoke">{day(x.createdAt)}</span></p><a className="link" href={`mailto:${x.email}`}>{x.email}</a><p className="mt-2 max-w-[65ch] whitespace-pre-line">{x.message}</p></li>)}{!m.length && <li className="text-smoke">No messages yet.</li>}</ul><section><h2 className="text-lg font-semibold">Newsletter ({n.length})</h2>{n.length ? <textarea readOnly aria-label="Subscriber emails" className="field mt-3 !min-h-72" value={n.map((x) => x.email).join("\n")} /> : <p className="mt-2 text-smoke">No subscribers yet.</p>}</section></div></>; }

@@ -1,0 +1,218 @@
+import { and, eq, inArray, isNull, lt, sql } from "drizzle-orm";
+import { getDb, schema, type Db } from "@/db";
+import type { Address, OrderStatus, PaymentStatus } from "@/db/schema";
+import { codReach } from "./cod";
+import { STORE, rupees, optionText } from "./config";
+import { orderNumber, sha256, token } from "./crypto";
+import { later, orderEmail, tellShop } from "./email";
+import { UserError } from "./http";
+import { issueSafely, sendLater } from "./invoices";
+import { couponProblem, totals } from "./pricing";
+import { waReady } from "./whatsapp";
+import { capturePayment, createRazorpayOrder, orderPayments, razorpayReady } from "./razorpay";
+
+const { variants, products, productColors, coupons, orders, orderItems, orderEvents } = schema;
+export type LineIn = { variantId: string; qty: number };
+
+/** Prices always come from the database, never from the browser. */
+export async function loadLines(db: Db, lines: LineIn[]) {
+  if (!lines.length) return [];
+  const rows = await db.select({ variantId: variants.id, stock: variants.stock, size: variants.size, productId: products.id, slug: products.slug, name: products.name, price: products.price, compareAt: products.compareAt, status: products.status, color: productColors.name, hex: productColors.hex, image: productColors.imageFront })
+    .from(variants).innerJoin(products, eq(products.id, variants.productId)).innerJoin(productColors, eq(productColors.id, variants.colorId)).where(and(eq(variants.active, true), inArray(variants.id, lines.map((l) => l.variantId))));
+  return lines.flatMap((l) => { const r = rows.find((x) => x.variantId === l.variantId && x.status === "active"); return r ? [{ ...r, qty: l.qty }] : []; });
+}
+export async function quote(lines: LineIn[], code?: string) {
+  const db = await getDb();
+  const items = await loadLines(db, lines);
+  const sub = totals(items).subtotal;
+  let coupon = null, couponError: string | null = null;
+  if (code) {
+    const [c] = await db.select().from(coupons).where(eq(coupons.code, code.trim().toUpperCase()));
+    couponError = couponProblem(c, sub);
+    if (!couponError) coupon = c;
+  }
+  return { items, ...totals(items, coupon), coupon: coupon?.code ?? null, couponPercent: coupon?.percent ?? null, couponError };
+}
+
+export type Customer = { name: string; email: string; phone: string; address: Address };
+class Again extends Error {}
+/** `ref` is made once per checkout in the browser. Sending the same one again returns the same order instead of a second one. */
+export async function placeOrder(input: { lines: LineIn[]; code?: string; customer: Customer; method: "razorpay" | "cod"; userId: string | null; ref?: string; expect?: number; whatsapp?: boolean }) {
+  await releaseExpired();
+  const db = await getDb();
+  const access = input.ref ? sha256("order-access:" + input.ref) : token();
+  const same = async () => {
+    if (!input.ref) return null;
+    const [o] = await db.select().from(orders).where(eq(orders.clientRef, input.ref));
+    if (!o) return null;
+    if (o.status === "cancelled") { await db.update(orders).set({ clientRef: null }).where(eq(orders.id, o.id)); return null; }
+    if (o.email !== input.customer.email) throw new UserError("Refresh the page and try again.", 409);
+    return { order: { ...o, items: await db.select().from(orderItems).where(eq(orderItems.orderId, o.id)) }, access, again: true };
+  };
+  const had = await same();
+  if (had) return had;
+  // The last word on cash on delivery: whatever the browser showed or sent, the address is measured here.
+  const reach = input.method === "cod" ? await codReach(input.customer.address) : null;
+  if (reach && reach.reach !== "near") throw new UserError(reach.says!, 409);
+  let order;
+  try { order = await db.transaction(async (tx) => {
+    const merged = [...input.lines.reduce((m, l) => m.set(l.variantId, (m.get(l.variantId) ?? 0) + l.qty), new Map<string, number>())].map(([variantId, qty]) => ({ variantId, qty })).sort((a, b) => a.variantId.localeCompare(b.variantId));
+    const items = await loadLines(tx as unknown as Db, merged);
+    if (merged.some((l) => l.qty > STORE.maxQty)) throw new UserError(`You can order up to ${STORE.maxQty} of one size.`);
+    if (items.length !== merged.length) throw new UserError("Something in your bag is no longer available. Review your bag and try again.", 409);
+    for (const i of items) {
+      // Conditional update: two people can't both buy the last one.
+      const ok = await tx.update(variants).set({ stock: sql`${variants.stock} - ${i.qty}` }).where(and(eq(variants.id, i.variantId), sql`${variants.stock} >= ${i.qty}`)).returning({ id: variants.id });
+      if (!ok.length) throw new UserError(i.stock ? `Only ${i.stock} left of ${i.name}, ${optionText(i.color, i.size)}. Lower the quantity to continue.` : `${i.name}, ${optionText(i.color, i.size)} just sold out. Remove it to continue.`, 409);
+    }
+    let coupon = null;
+    if (input.code) {
+      const [c] = await tx.select().from(coupons).where(eq(coupons.code, input.code.trim().toUpperCase()));
+      const problem = couponProblem(c, totals(items).subtotal);
+      if (problem) throw new UserError(problem);
+      const used = await tx.update(coupons).set({ used: sql`${coupons.used} + 1` }).where(and(eq(coupons.code, c.code), sql`(${coupons.usageLimit} is null or ${coupons.used} < ${coupons.usageLimit})`)).returning({ code: coupons.code });
+      if (!used.length) throw new UserError("That code has been fully used.");
+      coupon = c;
+    }
+    const t = totals(items, coupon);
+    if (input.expect !== undefined && input.expect !== t.total) throw new UserError(`The total is now ${rupees(t.total)}, not ${rupees(input.expect)}. Check your order, then place it again.`, 409);
+    const cod = input.method === "cod";
+    const { customer: c } = input;
+    const [o] = await tx.insert(orders).values({ number: orderNumber(), clientRef: input.ref, userId: input.userId, accessHash: sha256(access), whatsappOptIn: input.whatsapp && waReady() ? new Date() : null, name: c.name, email: c.email, phone: c.phone, address: c.address, ...t, couponCode: coupon?.code, paymentMethod: input.method, paymentStatus: cod ? "cod_due" : "pending", status: cod ? "confirmed" : "pending_payment" }).onConflictDoNothing({ target: orders.clientRef }).returning();
+    if (!o) throw new Again(); // the same checkout arrived twice at once: undo this copy
+    await tx.insert(orderItems).values(items.map((i) => ({ orderId: o.id, productId: i.productId, variantId: i.variantId, slug: i.slug, name: i.name, color: i.color, size: i.size, image: i.image, price: i.price, qty: i.qty })));
+    await tx.insert(orderEvents).values({ orderId: o.id, status: o.status, note: cod ? `Order placed. Pay in cash on delivery.${reach?.m === undefined ? "" : ` The address is ${(reach.m / 1000).toFixed(1)} km from us.`}` : "Waiting for online payment." });
+    const invoice = cod ? await issueSafely(tx as unknown as Db, o) : null; // marked as not paid until the cash is collected
+    return { ...o, items, invoice };
+  }); } catch (e) {
+    const first = e instanceof Again ? await same() : null;
+    if (!first) throw e;
+    return first;
+  }
+  const o = order;
+  if (input.method === "cod") { if (o.invoice) sendLater(o.invoice); else later(() => orderEmail(o, o.items, access)); newOrder(o, "cash on delivery"); }
+  return { order: o, access, again: false };
+}
+
+const newOrder = (o: { number: string; name: string; total: number; address: Address }, how: string) => tellShop(`New order ${o.number}, ${rupees(o.total)}`, `${o.name} from ${o.address.city} just ordered. Total ${rupees(o.total)}, ${how}.`, `/admin/orders/${o.number}`);
+async function flag(id: string, alert: string) {
+  const db = await getDb();
+  const [o] = await db.update(orders).set({ alert }).where(eq(orders.id, id)).returning();
+  await db.insert(orderEvents).values({ orderId: id, status: o.status, note: "Our team is checking an extra payment on this order." });
+  tellShop(`Check order ${o.number}`, alert, `/admin/orders/${o.number}`);
+}
+
+/** Puts stock (and the coupon use) back exactly once. */
+export async function releaseStock(tx: Db, orderId: string) {
+  const [o] = await tx.update(orders).set({ stockReleased: true }).where(and(eq(orders.id, orderId), eq(orders.stockReleased, false))).returning({ code: orders.couponCode });
+  if (!o) return;
+  for (const i of await tx.select().from(orderItems).where(eq(orderItems.orderId, orderId)))
+    if (i.variantId) await tx.update(variants).set({ stock: sql`${variants.stock} + ${i.qty}` }).where(eq(variants.id, i.variantId));
+  if (o.code) await tx.update(coupons).set({ used: sql`greatest(${coupons.used} - 1, 0)` }).where(eq(coupons.code, o.code));
+}
+export async function releaseExpired() {
+  const db = await getDb();
+  const old = await db.select({ id: orders.id, rzp: orders.razorpayOrderId, at: orders.createdAt }).from(orders).where(and(eq(orders.status, "pending_payment"), lt(orders.createdAt, new Date(Date.now() - STORE.holdMinutes * 60000))));
+  for (const { id, rzp, at } of old) {
+    // Never drop an order somebody has paid for because a message got lost: ask Razorpay first. If it can't be reached, wait up to two hours.
+    const got = rzp && razorpayReady() ? await arrived(rzp) : "nothing";
+    if (got === "paid" || (got === "unknown" && Date.now() - at.getTime() < 72e5)) continue;
+    await setStatus(id, "cancelled", "Payment wasn't completed in time.", ["pending_payment"]);
+  }
+  return old.length;
+}
+async function arrived(rzp: string): Promise<"paid" | "nothing" | "unknown"> {
+  try {
+    const { items } = await orderPayments(rzp);
+    let p = items.find((x) => x.status === "captured") ?? items.find((x) => x.status === "authorized");
+    if (p?.status === "authorized") p = await capturePayment(p.id, p.amount);
+    if (!p || p.status !== "captured" || p.currency !== "INR") return "nothing";
+    return (await markPaid(rzp, p.id, p.amount)).status === "confirmed" ? "paid" : "nothing";
+  } catch (e) { if (e instanceof UserError) return "nothing"; console.error(e); return "unknown"; }
+}
+/** One Razorpay order per shop order, even when two requests arrive together: the first one saved wins. */
+export async function razorpayOrderFor(o: { id: string; number: string; total: number; razorpayOrderId: string | null }) {
+  if (o.razorpayOrderId) return o.razorpayOrderId;
+  const db = await getDb(), made = (await createRazorpayOrder(o.total, o.number)).id;
+  const [mine] = await db.update(orders).set({ razorpayOrderId: made }).where(and(eq(orders.id, o.id), isNull(orders.razorpayOrderId))).returning({ id: orders.id });
+  if (mine) return made;
+  return (await db.select({ r: orders.razorpayOrderId }).from(orders).where(eq(orders.id, o.id)))[0].r!;
+}
+
+/** Moves an order and keeps stock, payment state and history in step. Returns null if the order had already moved on. */
+export async function setStatus(id: string, status: OrderStatus, note: string, from: OrderStatus[], extra: { carrier?: string; trackingNumber?: string } = {}, restock = true) {
+  const db = await getDb();
+  const moved = await db.transaction(async (tx) => {
+    const [o] = await tx.update(orders).set({ status, updatedAt: new Date(), ...extra }).where(and(eq(orders.id, id), inArray(orders.status, from))).returning();
+    if (!o) return null;
+    let pay: PaymentStatus = o.paymentStatus;
+    if (status === "cancelled" || status === "returned") {
+      if (restock) await releaseStock(tx as unknown as Db, id); // a damaged piece never goes back on sale by itself
+      pay = pay === "paid" ? "refund_due" : pay === "pending" || pay === "cod_due" ? "failed" : pay;
+    }
+    if (status === "delivered" && pay === "cod_due") pay = "paid";
+    if (pay !== o.paymentStatus) await tx.update(orders).set({ paymentStatus: pay }).where(eq(orders.id, id));
+    await tx.insert(orderEvents).values({ orderId: id, status, note });
+    const now = { ...o, paymentStatus: pay };
+    return { now, invoice: pay === "paid" && o.paymentStatus === "cod_due" ? await issueSafely(tx as unknown as Db, now) : null }; // cash collected: the receipt
+  });
+  if (moved) sendLater(moved.invoice);
+  return moved?.now ?? null;
+}
+
+/** Called only after the payment has been checked with Razorpay. Safe to call twice (browser and webhook race). */
+export async function markPaid(razorpayOrderId: string, paymentId: string, amount: number) {
+  const db = await getDb();
+  const [o] = await db.select().from(orders).where(eq(orders.razorpayOrderId, razorpayOrderId));
+  if (!o) throw new UserError("Order not found.", 404);
+  if (o.razorpayPaymentId === paymentId || o.alert?.includes(paymentId)) return o;
+  const extra = () => flag(o.id, `A second payment of ${rupees(amount)} (${paymentId}) arrived. Refund it in Razorpay.`);
+  if (o.razorpayPaymentId) { await extra(); return o; }
+  if (amount !== o.total) await flag(o.id, `A payment of ${rupees(amount)} (${paymentId}) doesn't match the total of ${rupees(o.total)}. Refund it in Razorpay, or settle it with the customer.`);
+  if (amount !== o.total) throw new UserError("The amount paid doesn't match this order. Contact us and we'll sort it out.", 409);
+  // Payment, history and invoice are saved together or not at all. Only the first of several messages about a payment gets through here.
+  const [done, invoice] = await db.transaction(async (tx) => {
+    const [d] = await tx.update(orders).set({ paymentStatus: "paid", status: "confirmed", razorpayPaymentId: paymentId, updatedAt: new Date() }).where(and(eq(orders.id, o.id), eq(orders.status, "pending_payment"))).returning();
+    if (!d) return [null, null] as const;
+    await tx.insert(orderEvents).values({ orderId: o.id, status: "confirmed", note: "Payment received." });
+    return [d, await issueSafely(tx as unknown as Db, d)] as const;
+  });
+  if (!done) {
+    // Paid after the stock hold ran out: keep the record straight and flag the refund.
+    const [late] = await db.update(orders).set({ paymentStatus: "refund_due", razorpayPaymentId: paymentId }).where(and(eq(orders.id, o.id), eq(orders.status, "cancelled"), isNull(orders.razorpayPaymentId))).returning();
+    if (late) await db.insert(orderEvents).values({ orderId: o.id, status: "cancelled", note: "Payment arrived after the order had expired. A refund is due." });
+    if (!late) { const [now] = await db.select().from(orders).where(eq(orders.id, o.id)); if (now.razorpayPaymentId !== paymentId) await extra(); return now; }
+    return late;
+  }
+  if (invoice) sendLater(invoice); // the invoice email is also the order confirmation
+  else { const items = await db.select().from(orderItems).where(eq(orderItems.orderId, o.id)); later(() => orderEmail(done, items)); }
+  newOrder(done, "paid online");
+  return done;
+}
+
+/** Razorpay reports the total refunded so far. Only a full refund closes the payment. */
+export async function recordRefund(paymentId: string, refunded: number, paid: number) {
+  const db = await getDb();
+  const [o] = await db.select().from(orders).where(eq(orders.razorpayPaymentId, paymentId));
+  if (!o) { // refund of an extra payment: the flag has done its job
+    if (refunded >= paid) await db.update(orders).set({ alert: null }).where(sql`position(${paymentId} in ${orders.alert}) > 0`);
+    return;
+  }
+  if (refunded <= o.refunded) return;
+  const full = refunded >= o.total;
+  await db.update(orders).set({ refunded, ...(full && { paymentStatus: "refunded" as const }) }).where(eq(orders.id, o.id));
+  await db.insert(orderEvents).values({ orderId: o.id, status: o.status, note: full ? `${rupees(refunded)} refunded.` : `${rupees(refunded)} of ${rupees(o.total)} refunded.` });
+}
+
+export async function getOrder(number: string) {
+  const db = await getDb();
+  const [o] = await db.select().from(orders).where(eq(orders.number, number.toUpperCase()));
+  if (!o) return null;
+  const [items, events, requests] = await Promise.all([
+    db.select().from(orderItems).where(eq(orderItems.orderId, o.id)),
+    db.select().from(orderEvents).where(eq(orderEvents.orderId, o.id)).orderBy(orderEvents.createdAt),
+    db.select().from(schema.serviceRequests).where(eq(schema.serviceRequests.orderId, o.id)).orderBy(schema.serviceRequests.createdAt),
+  ]);
+  return { ...o, items, events, requests };
+}
+export type FullOrder = NonNullable<Awaited<ReturnType<typeof getOrder>>>;

@@ -1,0 +1,51 @@
+import { mkdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import * as schema from "./schema";
+
+export type Db = PgDatabase<PgQueryResultHKT, typeof schema>;
+type Handle = { db: Db; exec: (sql: string) => Promise<unknown>; close: () => Promise<void> };
+
+const root = process.cwd();
+const store = globalThis as unknown as { __tdb?: Promise<Handle> };
+
+async function connect(): Promise<Handle> {
+  const url = process.env.DATABASE_URL;
+  if (url) {
+    const { Pool } = await import("pg");
+    const { drizzle } = await import("drizzle-orm/node-postgres");
+    const local = /@(localhost|127\.0\.0\.1)/.test(url);
+    const pool = new Pool({ connectionString: url, max: 8, ssl: local || /sslmode=/.test(url) ? undefined : process.env.DATABASE_CA ? { ca: process.env.DATABASE_CA.replace(/\\n/g, "\n"), rejectUnauthorized: true } : { rejectUnauthorized: false } });
+    return { db: drizzle(pool, { schema }) as unknown as Db, exec: (q) => pool.query(q), close: () => pool.end() };
+  }
+  if (process.env.VERCEL) throw new Error("Set DATABASE_URL: the embedded database only works on a machine with a persistent disk.");
+  // Embedded Postgres for local development: no install needed.
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const dir = process.env.PGLITE_DIR ?? path.join(root, ".data", "postgres");
+  mkdirSync(path.dirname(dir), { recursive: true });
+  const client = await PGlite.create(dir);
+  const db = drizzle(client, { schema }) as unknown as Db;
+  const handle: Handle = { db, exec: (q) => client.exec(q), close: () => client.close() };
+  await handle.exec(readSchema());
+  const { seedIfEmpty } = await import("./seed");
+  await seedIfEmpty(db);
+  return handle;
+}
+
+export function readSchema() {
+  return readFileSync(path.join(/* turbopackIgnore: true */ root, "db", "schema.sql"), "utf8");
+}
+
+export function getHandle() {
+  store.__tdb ??= connect().catch((e) => {
+    store.__tdb = undefined;
+    throw e;
+  });
+  return store.__tdb;
+}
+
+export async function getDb(): Promise<Db> {
+  return (await getHandle()).db;
+}
+export { schema };

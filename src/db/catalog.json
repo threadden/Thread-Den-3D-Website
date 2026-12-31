@@ -1,0 +1,713 @@
+[
+ {
+  "slug": "unbroken-kolam-tee",
+  "name": "Unbroken Kolam Tee",
+  "kind": "tee",
+  "category": "tees",
+  "colors": [
+   {
+    "name": "Black",
+    "hex": "#151515",
+    "ink": "#ECE8DF"
+   },
+   {
+    "name": "Bone",
+    "hex": "#E9E4D8",
+    "ink": "#151515"
+   },
+   {
+    "name": "Madder",
+    "hex": "#7B2D26",
+    "ink": "#ECE8DF"
+   }
+  ],
+  "price": 1499,
+  "compareAt": 1799,
+  "front": {
+   "art": "kolam-small",
+   "w": 0.085,
+   "x": 0.095,
+   "y": -0.165
+  },
+  "back": {
+   "art": "kolam",
+   "w": 0.42,
+   "x": 0,
+   "y": -0.345
+  },
+  "badge": "Trending",
+  "collections": [
+   "graphic",
+   "oversized",
+   "best-sellers"
+  ],
+  "featured": true,
+  "popularity": 96,
+  "description": "A sixty-one dot kolam on the back, drawn as a single line that never lifts and never ends. Put your finger anywhere on it and you will arrive back where you started.",
+  "fabric": "240 GSM combed cotton jersey",
+  "story": "One line, sixty-one dots, no ends."
+ },
+ {
+  "slug": "monsoon-tee",
+  "name": "Monsoon Tee",
+  "kind": "tee",
+  "category": "tees",
+  "colors": [
+   {
+    "name": "Slate",
+    "hex": "#62717F",
+    "ink": "#ECE8DF"
+   },
+   {
+    "name": "Black",
+    "hex": "#151515",
+    "ink": "#ECE8DF"
+   },
+   {
+    "name": "Bone",
+    "hex": "#E9E4D8",
+    "ink": "#151515"
+   }
+  ],
+  "price": 1599,
+  "compareAt": null,
+  "front": {
+   "art": "monsoon",
+   "w": 0.33,
+   "x": 0,
+   "y": -0.345
+  },
+  "back": null,
+  "badge": "New",
+  "collections": [
+   "graphic",
+   "new",
+   "trending"
+  ],
+  "featured": true,
+  "popularity": 88,
+  "description": "Rain drawn as warp threads, falling into puddles at the hem. Every line is a different weight, the way real rain is.",
+  "fabric": "240 GSM combed cotton jersey",
+  "story": "Rain drawn as warp thread."
+ },
+ {
+  "slug": "care-label-tee",
+  "name": "Care Label Tee",
+  "kind": "tee",
+  "category": "tees",
+  "colors": [
+   {
+    "name": "Black",
+    "hex": "#151515",
+    "ink": "#ECE8DF"
+   },
+   {
+    "name": "Moss",
+    "hex": "#4C5340",
+    "ink": "#E4E0CF"
+   },
+   {
+    "name": "Bone",
+    "hex": "#E9E4D8",
+    "ink": "#151515"
+   }
+  ],
+  "price": 1499,
+  "compareAt": null,
+  "front": {
+   "art": "mark",
+   "w": 0.075,
+   "x": 0.095,
+   "y": -0.165
+  },
+  "back": {
+   "art": "care",
+   "w": 0.27,
+   "x": 0,
+   "y": -0.335
+  },
+  "badge": "Trending",
+  "collections": [
+   "graphic",
+   "best-sellers",
+   "trending"
+  ],
+  "featured": true,
+  "popularity": 91,
+  "description": "The label that usually hides at your neck, blown up and moved to your back. The instructions are better too.",
+  "fabric": "240 GSM combed cotton jersey",
+  "story": "The instructions, but honest."
+ },
+ {
+  "slug": "loose-thread-tee",
+  "name": "Loose Thread Tee",
+  "kind": "tee",
+  "category": "tees",
+  "colors": [
+   {
+    "name": "Bone",
+    "hex": "#E9E4D8",
+    "ink": "#151515"
+   },
+   {
+    "name": "Clay",
+    "hex": "#C4A294",
+    "ink": "#2A1A17"
+   },
+   {
+    "name": "Black",
+    "hex": "#151515",
+    "ink": "#ECE8DF"
+   }
+  ],
+  "price": 1499,
+  "compareAt": null,
+  "front": {
+   "art": "tangle",
+   "w": 0.27,
+   "x": 0,
+   "y": -0.36
+  },
+  "back": null,
+  "badge": "New",
+  "collections": [
+   "graphic",
+   "new"
+  ],
+  "featured": false,
+  "popularity": 72,
+  "description": "You know the feeling when you pull one thread. This is what it looks like, all the way down to the needle.",
+  "fabric": "240 GSM combed cotton jersey",
+  "story": "Pull it and see."
+ },
+ {
+  "slug": "wear-your-story-tee",
+  "name": "Wear Your Story Tee",
+  "kind": "tee",
+  "category": "tees",
+  "colors": [
+   {
+    "name": "Black",
+    "hex": "#151515",
+    "ink": "#ECE8DF"
+   },
+   {
+    "name": "Madder",
+    "hex": "#7B2D26",
+    "ink": "#ECE8DF"
+   },
+   {
+    "name": "Stone",
+    "hex": "#A79F91",
+    "ink": "#151515"
+   }
+  ],
+  "price": 1399,
+  "compareAt": 1699,
+  "front": {
+   "art": "story",
+   "w": 0.31,
+   "x": 0,
+   "y": -0.335
+  },
+  "back": null,
+  "badge": null,
+  "collections": [
+   "graphic",
+   "best-sellers",
+   "oversized"
+  ],
+  "featured": false,
+  "popularity": 84,
+  "description": "Our three words, set in type that stretches the way jersey does. Printed with a light wear so it looks lived in from day one.",
+  "fabric": "240 GSM combed cotton jersey",
+  "story": "Three words, stretched like jersey."
+ },
+ {
+  "slug": "running-stitch-tee",
+  "name": "Running Stitch Tee",
+  "kind": "tee",
+  "category": "tees",
+  "colors": [
+   {
+    "name": "Moss",
+    "hex": "#4C5340",
+    "ink": "#E4E0CF"
+   },
+   {
+    "name": "Black",
+    "hex": "#151515",
+    "ink": "#ECE8DF"
+   },
+   {
+    "name": "Stone",
+    "hex": "#A79F91",
+    "ink": "#151515"
+   }
+  ],
+  "price": 1899,
+  "compareAt": null,
+  "front": {
+   "art": "contour",
+   "w": 0.36,
+   "x": 0,
+   "y": -0.375
+  },
+  "back": null,
+  "badge": "Limited Edition",
+  "collections": [
+   "limited",
+   "graphic",
+   "new"
+  ],
+  "featured": true,
+  "popularity": 79,
+  "description": "A contour map made entirely of running stitches. The land is invented; the line lengths are not.",
+  "fabric": "240 GSM combed cotton jersey",
+  "story": "A map made of stitches."
+ },
+ {
+  "slug": "heavyweight-blank-tee",
+  "name": "Heavyweight Blank Tee",
+  "kind": "tee",
+  "category": "tees",
+  "colors": [
+   {
+    "name": "Bone",
+    "hex": "#E9E4D8",
+    "ink": "#151515"
+   },
+   {
+    "name": "Black",
+    "hex": "#151515",
+    "ink": "#ECE8DF"
+   },
+   {
+    "name": "Stone",
+    "hex": "#A79F91",
+    "ink": "#151515"
+   },
+   {
+    "name": "Moss",
+    "hex": "#4C5340",
+    "ink": "#E4E0CF"
+   },
+   {
+    "name": "Indigo",
+    "hex": "#2B3552",
+    "ink": "#ECE8DF"
+   }
+  ],
+  "price": 999,
+  "compareAt": 1199,
+  "front": null,
+  "back": null,
+  "badge": null,
+  "collections": [
+   "oversized",
+   "best-sellers"
+  ],
+  "featured": false,
+  "popularity": 99,
+  "description": "No print. A boxy body, a dropped shoulder and a collar that holds its shape. The one you will buy twice.",
+  "fabric": "240 GSM combed cotton jersey",
+  "story": "Nothing on it. Nothing wrong with it."
+ },
+ {
+  "slug": "den-tank",
+  "name": "Den Tank",
+  "kind": "tank",
+  "category": "tanks",
+  "colors": [
+   {
+    "name": "Black",
+    "hex": "#151515",
+    "ink": "#ECE8DF"
+   },
+   {
+    "name": "Stone",
+    "hex": "#A79F91",
+    "ink": "#151515"
+   }
+  ],
+  "price": 1199,
+  "compareAt": null,
+  "front": {
+   "art": "den",
+   "w": 0.3,
+   "x": 0,
+   "y": -0.265
+  },
+  "back": {
+   "art": "mark",
+   "w": 0.1,
+   "x": 0,
+   "y": -0.12
+  },
+  "badge": null,
+  "collections": [
+   "graphic",
+   "trending"
+  ],
+  "featured": false,
+  "popularity": 66,
+  "description": "A wide-cut tank with a deep armhole and one word across the chest. Made for the months when sleeves are optional.",
+  "fabric": "220 GSM combed cotton jersey",
+  "story": "One word, no sleeves."
+ },
+ {
+  "slug": "stitch-tank",
+  "name": "Stitch Tank",
+  "kind": "tank",
+  "category": "tanks",
+  "colors": [
+   {
+    "name": "Bone",
+    "hex": "#E9E4D8",
+    "ink": "#151515"
+   },
+   {
+    "name": "Black",
+    "hex": "#151515",
+    "ink": "#ECE8DF"
+   }
+  ],
+  "price": 1299,
+  "compareAt": 1499,
+  "front": null,
+  "back": {
+   "art": "contour",
+   "w": 0.36,
+   "x": 0,
+   "y": -0.36
+  },
+  "badge": null,
+  "collections": [
+   "new"
+  ],
+  "featured": false,
+  "popularity": 58,
+  "description": "Plain at the front, a field of running stitches at the back. Quiet until you walk past.",
+  "fabric": "220 GSM combed cotton jersey",
+  "story": "Quiet until you walk past."
+ },
+ {
+  "slug": "kolam-long-sleeve",
+  "name": "Kolam Long Sleeve",
+  "kind": "longsleeve",
+  "category": "long-sleeves",
+  "colors": [
+   {
+    "name": "Black",
+    "hex": "#151515",
+    "ink": "#ECE8DF"
+   },
+   {
+    "name": "Bone",
+    "hex": "#E9E4D8",
+    "ink": "#151515"
+   }
+  ],
+  "price": 1799,
+  "compareAt": null,
+  "front": {
+   "art": "kolam-small",
+   "w": 0.085,
+   "x": 0.095,
+   "y": -0.165
+  },
+  "back": {
+   "art": "kolam",
+   "w": 0.4,
+   "x": 0,
+   "y": -0.35
+  },
+  "badge": null,
+  "collections": [
+   "graphic",
+   "oversized"
+  ],
+  "featured": false,
+  "popularity": 77,
+  "description": "The unbroken kolam, with sleeves long enough to push up. Same weight as our tees, so it layers under a hoodie without bunching.",
+  "fabric": "240 GSM combed cotton jersey",
+  "story": "The same line, longer sleeves."
+ },
+ {
+  "slug": "loose-thread-long-sleeve",
+  "name": "Loose Thread Long Sleeve",
+  "kind": "longsleeve",
+  "category": "long-sleeves",
+  "colors": [
+   {
+    "name": "Stone",
+    "hex": "#A79F91",
+    "ink": "#151515"
+   },
+   {
+    "name": "Black",
+    "hex": "#151515",
+    "ink": "#ECE8DF"
+   }
+  ],
+  "price": 1799,
+  "compareAt": 1999,
+  "front": {
+   "art": "tangle",
+   "w": 0.26,
+   "x": 0,
+   "y": -0.35
+  },
+  "back": null,
+  "badge": null,
+  "collections": [
+   "new"
+  ],
+  "featured": false,
+  "popularity": 61,
+  "description": "One tangle, one needle, full sleeves. The ink is water-based and sits in the knit, not on top of it.",
+  "fabric": "240 GSM combed cotton jersey",
+  "story": "One tangle, one needle."
+ },
+ {
+  "slug": "den-crewneck",
+  "name": "Den Crewneck",
+  "kind": "crewneck",
+  "category": "sweatshirts",
+  "colors": [
+   {
+    "name": "Charcoal",
+    "hex": "#333336",
+    "ink": "#ECE8DF"
+   },
+   {
+    "name": "Bone",
+    "hex": "#E9E4D8",
+    "ink": "#151515"
+   },
+   {
+    "name": "Moss",
+    "hex": "#4C5340",
+    "ink": "#E4E0CF"
+   }
+  ],
+  "price": 2499,
+  "compareAt": 2899,
+  "front": {
+   "art": "den",
+   "w": 0.27,
+   "x": 0,
+   "y": -0.235
+  },
+  "back": null,
+  "badge": null,
+  "collections": [
+   "best-sellers",
+   "oversized",
+   "trending"
+  ],
+  "featured": true,
+  "popularity": 86,
+  "description": "Loopback fleece with ribbed cuffs and hem that pull the shape in. Heavy enough for an over-air-conditioned office, light enough for the ride there.",
+  "fabric": "380 GSM loopback cotton fleece",
+  "story": "For over-air-conditioned rooms."
+ },
+ {
+  "slug": "monogram-crewneck",
+  "name": "Monogram Crewneck",
+  "kind": "crewneck",
+  "category": "sweatshirts",
+  "colors": [
+   {
+    "name": "Bone",
+    "hex": "#E9E4D8",
+    "ink": "#151515"
+   },
+   {
+    "name": "Indigo",
+    "hex": "#2B3552",
+    "ink": "#ECE8DF"
+   }
+  ],
+  "price": 2299,
+  "compareAt": null,
+  "front": {
+   "art": "mark",
+   "w": 0.15,
+   "x": 0,
+   "y": -0.215
+  },
+  "back": null,
+  "badge": "New",
+  "collections": [
+   "new"
+  ],
+  "featured": false,
+  "popularity": 64,
+  "description": "The TD needle mark, centred and small. For days when the fit does the talking.",
+  "fabric": "380 GSM loopback cotton fleece",
+  "story": "The mark, and nothing else."
+ },
+ {
+  "slug": "den-hoodie",
+  "name": "Den Hoodie",
+  "kind": "hoodie",
+  "category": "hoodies",
+  "colors": [
+   {
+    "name": "Black",
+    "hex": "#151515",
+    "ink": "#ECE8DF"
+   },
+   {
+    "name": "Stone",
+    "hex": "#A79F91",
+    "ink": "#151515"
+   },
+   {
+    "name": "Madder",
+    "hex": "#7B2D26",
+    "ink": "#ECE8DF"
+   }
+  ],
+  "price": 2999,
+  "compareAt": 3499,
+  "front": {
+   "art": "mark",
+   "w": 0.075,
+   "x": 0.095,
+   "y": -0.165
+  },
+  "back": {
+   "art": "den",
+   "w": 0.33,
+   "x": 0,
+   "y": -0.375
+  },
+  "badge": "Trending",
+  "collections": [
+   "best-sellers",
+   "trending",
+   "oversized"
+  ],
+  "featured": true,
+  "popularity": 94,
+  "description": "A double-layer hood, a deep kangaroo pocket and the word across your back. Metal-tipped cords, cut uneven on purpose.",
+  "fabric": "380 GSM loopback cotton fleece",
+  "story": "Home, with a hood."
+ },
+ {
+  "slug": "monsoon-hoodie",
+  "name": "Monsoon Hoodie",
+  "kind": "hoodie",
+  "category": "hoodies",
+  "colors": [
+   {
+    "name": "Slate",
+    "hex": "#62717F",
+    "ink": "#ECE8DF"
+   },
+   {
+    "name": "Black",
+    "hex": "#151515",
+    "ink": "#ECE8DF"
+   }
+  ],
+  "price": 3299,
+  "compareAt": null,
+  "front": null,
+  "back": {
+   "art": "monsoon",
+   "w": 0.31,
+   "x": 0,
+   "y": -0.435
+  },
+  "badge": "Limited Edition",
+  "collections": [
+   "limited",
+   "new"
+  ],
+  "featured": true,
+  "popularity": 82,
+  "description": "Rain down the back, a dry pocket at the front. One run, numbered by the order you bought it in.",
+  "fabric": "380 GSM loopback cotton fleece",
+  "story": "Rain down the back."
+ },
+ {
+  "slug": "care-label-tote",
+  "name": "Care Label Tote",
+  "kind": "tote",
+  "category": "accessories",
+  "colors": [
+   {
+    "name": "Natural",
+    "hex": "#DDD3BE",
+    "ink": "#151515"
+   },
+   {
+    "name": "Black",
+    "hex": "#151515",
+    "ink": "#ECE8DF"
+   }
+  ],
+  "price": 699,
+  "compareAt": null,
+  "front": {
+   "art": "care",
+   "w": 0.19,
+   "x": 0,
+   "y": -0.225
+  },
+  "back": null,
+  "badge": null,
+  "collections": [
+   "trending"
+  ],
+  "featured": false,
+  "popularity": 70,
+  "description": "A flat canvas tote with long handles and the best washing instructions we have written.",
+  "fabric": "340 GSM cotton canvas",
+  "story": "Carries well. Advises better."
+ },
+ {
+  "slug": "kolam-tote",
+  "name": "Kolam Tote",
+  "kind": "tote",
+  "category": "accessories",
+  "colors": [
+   {
+    "name": "Black",
+    "hex": "#151515",
+    "ink": "#ECE8DF"
+   },
+   {
+    "name": "Natural",
+    "hex": "#DDD3BE",
+    "ink": "#151515"
+   }
+  ],
+  "price": 749,
+  "compareAt": 899,
+  "front": {
+   "art": "kolam",
+   "w": 0.29,
+   "x": 0,
+   "y": -0.235
+  },
+  "back": {
+   "art": "mark",
+   "w": 0.12,
+   "x": 0,
+   "y": -0.21
+  },
+  "badge": "Limited Edition",
+  "collections": [
+   "limited"
+  ],
+  "featured": false,
+  "popularity": 63,
+  "description": "The full kolam on heavy canvas. Holds a laptop, two books and whatever you bought on the way.",
+  "fabric": "340 GSM cotton canvas",
+  "story": "Holds a laptop and a long line."
+ }
+]
