@@ -283,11 +283,21 @@ tests/                   automated tests
 
 Phone, email, address, Instagram, delivery fee and grievance officer are in `src/lib/config.ts`. The footer, contact page, policies, emails and search-engine data all read from there.
 
+## Customer Reviews (QR Feedback Card)
+
+Customers can leave feedback without creating an account at **`/reviews`** (permanent QR destination once deployed: `https://<your-custom-domain>/reviews`).
+
+- **Guest purchase verification:** Customers enter their name, order number, and the email or mobile number used on the order, then pick the purchased product from the catalog. `POST /api/reviews` verifies the order, contact (constant-time comparison), eligibility (blocks unpaid, cancelled, returned, or refunded orders), and purchased product inside a locked transaction. No order details or customer contact info are ever exposed in public responses.
+- **Approval workflow:** Every new review (guest or signed-in) is saved with `status = 'pending'`. Only **Approved** reviews appear on product pages and count toward average ratings and counts.
+- **Admin moderation:** Manage reviews in **Admin > Customer Reviews** (`/admin/reviews`), with live pending count badge, status filters (`All`, `Pending`, `Approved`, `Rejected`), and server-authorized **Approve**, **Reject**, and dialog-confirmed **Delete** actions logged in `review_audit_logs`.
+- **Database migration:** Run `npm run db:migrate` after updating. It safely adds moderation/guest columns (`status`, `guest_name`, `order_id`, `order_number`, `guest_contact_hash`, `moderated_by`, `moderated_at`, `updated_at`), makes `user_id` nullable for guest reviews, adds a unique index per `(product_id, order_id)`, and creates `review_audit_logs` without overwriting or auto-publishing existing reviews.
+- **Duplicate & spam protection:** One review per `(product_id, order_id)` is enforced at the DB level (`409` on duplicate), plus a hidden honeypot field and rate limiting per IP and per order number.
+
 ## Going live
 
 1. Run the shop behind a host's proxy (Vercel, Railway, Render, nginx). Set `TRUSTED_PROXIES` if there is more than one, or rate limits can't tell visitors apart.
-2. Set `DATABASE_URL` and run `npm run db:migrate`. Run it again after every update: it adds what is new (including `order_refunds` for idempotent refund tracking) and keeps your data.
+2. Set `DATABASE_URL` and run `npm run db:migrate`. Run it again after every update: it adds what is new (including `order_refunds`, `reviews` moderation columns, and `review_audit_logs`) and keeps your data.
 3. Configure persistent storage (`S3_*` with a separate `S3_PRIVATE_BUCKET`, Supabase Storage, or a mounted Railway Volume via `DATA_DIR`).
 4. Add the Razorpay **test** keys and webhook secret, subscribe to `payment.captured`, `order.paid`, `refund.processed`, and `refund.failed`, and make a paid, a failed, a partially refunded, and a fully refunded test order on the deployed site before switching to live keys.
-5. Add SMTP details. Customers then get order emails, and the shop's inbox gets new orders, messages and problem reports.
+5. Add SMTP details. Customers then get order emails, and the shop's inbox gets new orders, messages, pending review alerts, and problem reports.
 6. Have a scheduler call `/api/cron/sweep` every 10 minutes, so unpaid orders give their stock back, unfinished 3D models carry on and failed invoice messages are tried again, even when no one is browsing.

@@ -15,7 +15,7 @@ import { setStatus } from "@/lib/orders";
 import { isStored, readStored, saveImage, saveModel } from "@/lib/storage";
 import type { State } from "./account";
 
-const { products, productColors, productImages, variants, coupons, orders, serviceRequests, reviews, orderEvents, looks } = schema;
+const { products, productColors, productImages, variants, coupons, orders, serviceRequests, reviews, reviewAuditLogs, orderEvents, looks } = schema;
 const refresh = () => { updateTag("catalog"); revalidatePath("/admin", "layout"); };
 const file = (f: FormData, k: string) => { const x = f.get(k); return x instanceof File && x.size > 0 ? x : null; };
 const slugify = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 70);
@@ -185,10 +185,57 @@ export async function clearAlert(f: FormData) {
   await (await getDb()).update(orders).set({ alert: null }).where(eq(orders.id, z.uuid().parse(f.get("id"))));
   refresh();
 }
-export async function hideReview(f: FormData) {
-  await requireAdmin();
-  await (await getDb()).update(reviews).set({ hidden: f.get("on") === "1" }).where(eq(reviews.id, z.uuid().parse(f.get("id"))));
+export async function moderateReview(f: FormData) {
+  const admin = await requireAdmin();
+  const parsed = z.object({
+    id: z.uuid(),
+    action: z.enum(["approved", "rejected", "deleted"]),
+  }).parse({ id: f.get("id"), action: f.get("action") });
+  const db = await getDb();
+  const slug = await db.transaction(async (tx) => {
+    const [r] = await tx.select().from(reviews).where(eq(reviews.id, parsed.id)).for("update");
+    if (!r) return null;
+    const [prod] = await tx.select({ slug: products.slug }).from(products).where(eq(products.id, r.productId)).limit(1);
+    const now = new Date();
+    await tx.insert(reviewAuditLogs).values({
+      reviewId: r.id,
+      productId: r.productId,
+      orderNumber: r.orderNumber,
+      adminId: admin.id,
+      adminEmail: admin.email,
+      action: parsed.action,
+      previousStatus: r.status,
+      newStatus: parsed.action === "deleted" ? null : parsed.action,
+      createdAt: now,
+    });
+    if (parsed.action === "deleted") {
+      await tx.delete(reviews).where(eq(reviews.id, r.id));
+    } else {
+      await tx.update(reviews).set({
+        status: parsed.action,
+        hidden: parsed.action === "rejected",
+        moderatedBy: admin.id,
+        moderatedAt: now,
+        updatedAt: now,
+      }).where(eq(reviews.id, r.id));
+    }
+    return prod?.slug ?? null;
+  });
+  if (slug) revalidatePath(`/product/${slug}`);
+  revalidatePath("/admin/reviews");
+  revalidatePath("/admin");
   refresh();
+}
+export async function hideReview(f: FormData) {
+  const admin = await requireAdmin();
+  const id = z.uuid().parse(f.get("id"));
+  const hide = f.get("on") === "1";
+  const action = hide ? "rejected" : "approved";
+  const form = new FormData();
+  form.set("id", id);
+  form.set("action", action);
+  void admin;
+  await moderateReview(form);
 }
 export async function resolveRequest(f: FormData) {
   await requireAdmin();

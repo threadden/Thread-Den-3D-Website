@@ -251,10 +251,38 @@ create table if not exists order_refunds (
 );
 create index if not exists order_refunds_order on order_refunds(order_id);
 
+-- Customer reviews moderation & verified guest feedback (QR card workflow). Safe to run again; preserves existing rows.
+alter table reviews alter column user_id drop not null;
+alter table reviews add column if not exists status text not null default 'pending' check (status in ('pending','approved','rejected'));
+alter table reviews add column if not exists guest_name text;
+alter table reviews add column if not exists order_id uuid references orders(id) on delete set null;
+alter table reviews add column if not exists order_number text;
+alter table reviews add column if not exists guest_contact_hash text;
+alter table reviews add column if not exists moderated_by uuid references users(id) on delete set null;
+alter table reviews add column if not exists moderated_at timestamptz;
+alter table reviews add column if not exists updated_at timestamptz not null default now();
+create unique index if not exists reviews_product_order_unique on reviews(product_id, order_id) where order_id is not null;
+create index if not exists reviews_status_created on reviews(status, created_at desc);
+create index if not exists reviews_product_status on reviews(product_id, status, created_at desc);
+
+create table if not exists review_audit_logs (
+  id uuid primary key default gen_random_uuid(),
+  review_id uuid,                                        -- kept even after review deletion for audit trail
+  product_id uuid,
+  order_number text,
+  admin_id uuid references users(id) on delete set null,
+  admin_email text not null,
+  action text not null check (action in ('approved','rejected','deleted')),
+  previous_status text,
+  new_status text,
+  created_at timestamptz not null default now()
+);
+create index if not exists review_audit_logs_created on review_audit_logs(created_at desc);
+
 -- Supabase exposes public tables over its REST API. Row level security with no policies closes that door;
 -- the shop's server connects as the table owner and is unaffected.
 do $$ declare t text; begin
   for t in select tablename from pg_tables where schemaname = 'public' and tablename in
-    ('users','sessions','password_resets','addresses','products','product_colors','product_images','variants','coupons','orders','order_items','order_events','service_requests','reviews','wishlist_items','newsletter','contact_messages','email_log','payment_events','rate_limits','model_jobs','invoice_counters','invoices','notifications','looks','order_refunds')
+    ('users','sessions','password_resets','addresses','products','product_colors','product_images','variants','coupons','orders','order_items','order_events','service_requests','reviews','review_audit_logs','wishlist_items','newsletter','contact_messages','email_log','payment_events','rate_limits','model_jobs','invoice_counters','invoices','notifications','looks','order_refunds')
   loop execute format('alter table %I enable row level security', t); end loop;
 end $$;

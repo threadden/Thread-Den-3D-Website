@@ -67,9 +67,21 @@ export const serviceRequests = pgTable("service_requests", {
   id: id(), orderId: uuid("order_id").notNull(), type: text("type").$type<"cancel" | "return">().notNull(), reason: text("reason").notNull(),
   status: text("status").$type<"open" | "approved" | "declined">().notNull().default("open"), createdAt: created(), resolvedAt: at("resolved_at"),
 });
+export type ReviewStatus = "pending" | "approved" | "rejected";
 export const reviews = pgTable("reviews", {
-  id: id(), productId: uuid("product_id").notNull(), userId: uuid("user_id").notNull(), rating: integer("rating").notNull(), title: text("title").notNull().default(""), body: text("body").notNull(),
-  verified: boolean("verified").notNull().default(false), hidden: boolean("hidden").notNull().default(false), createdAt: created(),
+  id: id(), productId: uuid("product_id").notNull(), userId: uuid("user_id"), guestName: text("guest_name"),
+  orderId: uuid("order_id"), orderNumber: text("order_number"), guestContactHash: text("guest_contact_hash"),
+  rating: integer("rating").notNull(), title: text("title").notNull().default(""), body: text("body").notNull(),
+  verified: boolean("verified").notNull().default(false), hidden: boolean("hidden").notNull().default(false),
+  status: text("status").$type<ReviewStatus>().notNull().default("pending"),
+  moderatedBy: uuid("moderated_by"), moderatedAt: at("moderated_at"),
+  createdAt: created(), updatedAt: at("updated_at").notNull().defaultNow(),
+});
+export const reviewAuditLogs = pgTable("review_audit_logs", {
+  id: id(), reviewId: uuid("review_id"), productId: uuid("product_id"), orderNumber: text("order_number"),
+  adminId: uuid("admin_id"), adminEmail: text("admin_email").notNull(),
+  action: text("action").$type<"approved" | "rejected" | "deleted">().notNull(),
+  previousStatus: text("previous_status"), newStatus: text("new_status"), createdAt: created(),
 });
 export const wishlistItems = pgTable("wishlist_items", { userId: uuid("user_id").notNull(), productId: uuid("product_id").notNull(), createdAt: created() }, (t) => [primaryKey({ columns: [t.userId, t.productId] })]);
 export const newsletter = pgTable("newsletter", { email: text("email").primaryKey(), createdAt: created() });

@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, ne } from "drizzle-orm";
+import { and, asc, desc, eq, ne, sql } from "drizzle-orm";
 import { unstable_cache } from "next/cache";
 import { getDb, schema } from "@/db";
 import type { Angle, Print } from "@/db/schema";
@@ -53,7 +53,21 @@ export async function getStock(productId: string) {
 }
 export async function getReviews(productId: string) {
   const { reviews: r, users: u } = schema;
-  return (await getDb()).select({ id: r.id, rating: r.rating, title: r.title, body: r.body, verified: r.verified, createdAt: r.createdAt, author: u.name }).from(r).innerJoin(u, eq(u.id, r.userId)).where(and(eq(r.productId, productId), eq(r.hidden, false))).orderBy(desc(r.createdAt)).limit(50);
+  return (await getDb())
+    .select({
+      id: r.id,
+      rating: r.rating,
+      title: r.title,
+      body: r.body,
+      verified: r.verified,
+      createdAt: r.createdAt,
+      author: sql<string>`coalesce(${r.guestName}, ${u.name}, 'Customer')`,
+    })
+    .from(r)
+    .leftJoin(u, eq(u.id, r.userId))
+    .where(and(eq(r.productId, productId), eq(r.status, "approved"), eq(r.hidden, false)))
+    .orderBy(desc(r.createdAt))
+    .limit(50);
 }
 /** "Frequently bought together": real pairs from past orders, topped up with matching pieces. */
 export async function getPairs(p: Product, all: Product[]) {
