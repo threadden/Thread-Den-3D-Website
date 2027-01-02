@@ -39,7 +39,7 @@ function targetUrl(cfg: S3Config, bucket: string, key: string) {
   return { url: `https://${host}/${safeKey}`, host, path: `/${safeKey}` };
 }
 
-function sign(cfg: S3Config, method: "PUT" | "GET", host: string, canonicalUri: string, payloadHash: string, extraHeaders: Record<string, string>) {
+function sign(cfg: S3Config, method: "PUT" | "GET" | "DELETE", host: string, canonicalUri: string, payloadHash: string, extraHeaders: Record<string, string>) {
   const now = new Date();
   const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
   const dateStamp = amzDate.slice(0, 8);
@@ -83,4 +83,11 @@ export async function s3Get(cfg: S3Config, bucket: string, key: string): Promise
   const res = await fetch(url, { method: "GET", headers, signal: AbortSignal.timeout(25_000), cache: "no-store" });
   if (!res.ok) throw new Error(`Object storage GET answered ${res.status}.`);
   return Buffer.from(await res.arrayBuffer());
+}
+
+export async function s3Delete(cfg: S3Config, bucket: string, key: string): Promise<boolean> {
+  const { url, host, path } = targetUrl(cfg, bucket, key);
+  const headers = sign(cfg, "DELETE", host, path, sha256Hex(""), {});
+  const res = await fetch(url, { method: "DELETE", headers, signal: AbortSignal.timeout(15_000), cache: "no-store" });
+  return res.ok || res.status === 404;
 }

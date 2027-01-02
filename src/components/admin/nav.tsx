@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-const L = [["Overview", "/admin"], ["Orders", "/admin/orders"], ["Invoices", "/admin/invoices"], ["Requests", "/admin/requests"], ["Products", "/admin/products"], ["Lookbook", "/admin/lookbook"], ["Inventory", "/admin/inventory"], ["Coupons", "/admin/coupons"], ["Customers", "/admin/customers"], ["Customer Reviews", "/admin/reviews"], ["Messages", "/admin/messages"], ["Emails", "/admin/emails"]];
+const L = [["Overview", "/admin"], ["Orders", "/admin/orders"], ["Invoices", "/admin/invoices"], ["Requests", "/admin/requests"], ["Products", "/admin/products"], ["Categories", "/admin/categories"], ["Lookbook", "/admin/lookbook"], ["Inventory", "/admin/inventory"], ["Coupons", "/admin/coupons"], ["Customers", "/admin/customers"], ["Customer Reviews", "/admin/reviews"], ["Messages", "/admin/messages"], ["Emails", "/admin/emails"]];
 export function AdminNav({ pendingReviews = 0 }: { pendingReviews?: number }) {
   const p = usePathname();
   return (

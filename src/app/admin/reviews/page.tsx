@@ -39,7 +39,7 @@ export default async function AdminReviewsPage({
         modEmail: moderator.email,
       })
       .from(s.reviews)
-      .innerJoin(s.products, eq(s.products.id, s.reviews.productId))
+      .leftJoin(s.products, eq(s.products.id, s.reviews.productId))
       .leftJoin(s.users, eq(s.users.id, s.reviews.userId))
       .leftJoin(moderator, eq(moderator.id, s.reviews.moderatedBy))
       .where(active === "all" ? undefined : eq(s.reviews.status, active as ReviewStatus))
@@ -105,7 +105,8 @@ export default async function AdminReviewsPage({
       ) : (
         <div className="space-y-4">
           {rows.map(({ r, productId, productName, slug, userName, userEmail, modEmail }) => {
-            const img = imgMap.get(productId);
+            const img = productId ? imgMap.get(productId) : undefined;
+            const labelName = productName || r.productName || "Deleted product";
             const customerName = r.guestName || userName || "Customer";
             const isGuest = !r.userId;
             return (
@@ -124,7 +125,7 @@ export default async function AdminReviewsPage({
                     <div className="relative h-24 w-18 shrink-0 overflow-hidden bg-wall">
                       {img ? (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img src={img} alt={productName} className="h-full w-full object-cover object-top" />
+                        <img src={img} alt={labelName} className="h-full w-full object-cover object-top" />
                       ) : (
                         <div className="flex h-full items-center justify-center text-[10px] uppercase tracking-wider text-smoke">TD</div>
                       )}
@@ -157,9 +158,13 @@ export default async function AdminReviewsPage({
                       </div>
 
                       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
-                        <Link href={`/product/${slug}#reviews`} className="link font-semibold text-ink">
-                          {productName}
-                        </Link>
+                        {slug ? (
+                          <Link href={`/product/${slug}#reviews`} className="link font-semibold text-ink">
+                            {labelName}
+                          </Link>
+                        ) : (
+                          <span className="font-semibold text-smoke">{labelName} (removed)</span>
+                        )}
                         <span className="text-smoke">
                           by <strong className="font-medium text-ink">{customerName}</strong>
                           {isGuest ? " (guest via feedback page)" : userEmail ? ` (${userEmail})` : ""}
@@ -189,7 +194,7 @@ export default async function AdminReviewsPage({
                       id={r.id}
                       status={r.status}
                       customerName={customerName}
-                      productName={productName}
+                      productName={labelName}
                     />
                   </div>
                 </div>

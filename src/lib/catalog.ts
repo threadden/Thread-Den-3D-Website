@@ -12,11 +12,27 @@ export type Photo = { url: string; alt: string; angle: Angle };
  */
 export type Color = { id: string; name: string; hex: string; ink: string; imageFront: string | null; imageBack: string | null; photos: Photo[]; view: "garment" | "model" | "photos"; modelUrl: string | null; yaw: number; ai: boolean };
 export type Variant = { id: string; colorId: string; size: string; stock: number };
+export type Category = { id: string; slug: string; name: string; description: string; position: number };
 export type Product = {
   id: string; slug: string; name: string; description: string; story: string; category: string; kind: string; brand: string; fabric: string; care: string; fit: string;
   price: number; compareAt: number | null; badge: string | null; collections: string[]; featured: boolean; popularity: number; createdAt: string;
   printFront: Print | null; printBack: Print | null; colors: Color[]; variants: Variant[]; images: { url: string; alt: string }[];
 };
+
+export async function loadCategories(): Promise<Category[]> {
+  const db = await getDb();
+  const rows = await db
+    .select({
+      id: schema.categories.id,
+      slug: schema.categories.slug,
+      name: schema.categories.name,
+      description: schema.categories.description,
+      position: schema.categories.position,
+    })
+    .from(schema.categories)
+    .orderBy(asc(schema.categories.position), asc(schema.categories.name));
+  return rows;
+}
 
 export async function loadProducts(): Promise<Product[]> {
   const db = await getDb();
@@ -46,6 +62,7 @@ export async function loadProducts(): Promise<Product[]> {
 /** Cached for a minute and refreshed at once when an admin saves. Checkout never relies on this copy. */
 const boot = ((globalThis as unknown as { __tdBoot?: string }).__tdBoot ??= String(Date.now())); // a restart never serves an old database's products
 export const getProducts = unstable_cache(loadProducts, ["catalog", boot], { revalidate: 60, tags: ["catalog"] });
+export const getCategories = unstable_cache(loadCategories, ["categories", boot], { revalidate: 60, tags: ["catalog"] });
 export const getProduct = async (slug: string) => (await getProducts()).find((p) => p.slug === slug) ?? null;
 
 export async function getStock(productId: string) {

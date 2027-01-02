@@ -18,6 +18,11 @@ export const addresses = pgTable("addresses", {
   id: id(), userId: uuid("user_id").notNull(), name: text("name").notNull(), phone: text("phone").notNull(), line1: text("line1").notNull(), line2: text("line2"),
   city: text("city").notNull(), state: text("state").notNull(), pin: text("pin").notNull(), isDefault: boolean("is_default").notNull().default(false), createdAt: created(),
 });
+export const categories = pgTable("categories", {
+  id: id(), name: text("name").notNull(), slug: text("slug").notNull(),
+  description: text("description").notNull().default(""), position: integer("position").notNull().default(0),
+  createdAt: created(), updatedAt: at("updated_at").notNull().defaultNow(),
+});
 export const products = pgTable("products", {
   id: id(), slug: text("slug").notNull(), name: text("name").notNull(), description: text("description").notNull().default(""), story: text("story").notNull().default(""),
   category: text("category").notNull(), kind: text("kind").notNull(), fabric: text("fabric").notNull().default(""), care: text("care").notNull().default(""), fit: text("fit").notNull().default(""),
@@ -69,7 +74,7 @@ export const serviceRequests = pgTable("service_requests", {
 });
 export type ReviewStatus = "pending" | "approved" | "rejected";
 export const reviews = pgTable("reviews", {
-  id: id(), productId: uuid("product_id").notNull(), userId: uuid("user_id"), guestName: text("guest_name"),
+  id: id(), productId: uuid("product_id"), productName: text("product_name"), userId: uuid("user_id"), guestName: text("guest_name"),
   orderId: uuid("order_id"), orderNumber: text("order_number"), guestContactHash: text("guest_contact_hash"),
   rating: integer("rating").notNull(), title: text("title").notNull().default(""), body: text("body").notNull(),
   verified: boolean("verified").notNull().default(false), hidden: boolean("hidden").notNull().default(false),

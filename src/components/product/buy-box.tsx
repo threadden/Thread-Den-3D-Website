@@ -12,7 +12,7 @@ import { SwingTags } from "./swing-tags";
 export function BuyBox({ p, color, setColor, tags = true }: { p: Product; color: number; setColor: (i: number) => void; tags?: boolean }) {
   const { add, saved, toggleSaved, open } = useShop(), router = useRouter();
   const c = p.colors[color];
-  const sizes = useMemo(() => p.variants.filter((v) => v.colorId === c.id).sort((a, b) => order(a.size) - order(b.size)), [p, c.id]);
+  const sizes = useMemo(() => p.variants.filter((v) => v.colorId === c.id).sort((a, b) => compareSize(a.size, b.size)), [p, c.id]);
   const [size, setSize] = useState<string | null>(sizes.length === 1 ? sizes[0].size : null), [qty, setQty] = useState(1), [warn, setWarn] = useState(false), [guide, setGuide] = useState(false);
   // another colour keeps the chosen size when it has it, and picks it for you when there is only one
   useEffect(() => { if (!sizes.some((s) => s.size === size)) setSize(sizes.length === 1 ? sizes[0].size : null); }, [sizes]); // eslint-disable-line
@@ -48,12 +48,26 @@ export function BuyBox({ p, color, setColor, tags = true }: { p: Product; color:
     </div>
   );
 }
-const order = (s: string) => { const i = ["XS", "S", "M", "L", "XL", "XXL", "3XL"].indexOf(s); return i < 0 ? 99 : i; };
+const SIZE_ORDER = ["XS", "S", "M", "L", "XL", "XXL", "3XL"];
+function compareSize(a: string, b: string) {
+  const ia = SIZE_ORDER.indexOf(a.toUpperCase());
+  const ib = SIZE_ORDER.indexOf(b.toUpperCase());
+  if (ia >= 0 || ib >= 0) return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  const na = /^\d+(?:\.\d+)?$/.test(a.trim()) ? Number(a) : NaN;
+  const nb = /^\d+(?:\.\d+)?$/.test(b.trim()) ? Number(b) : NaN;
+  if (!Number.isNaN(na) && !Number.isNaN(nb)) return na - nb;
+  if (!Number.isNaN(na)) return -1;
+  if (!Number.isNaN(nb)) return 1;
+  const oa = /free|one/i.test(a) ? 1 : 0;
+  const ob = /free|one/i.test(b) ? 1 : 0;
+  if (oa !== ob) return oa - ob;
+  return a.localeCompare(b, undefined, { numeric: true });
+}
 export function SizeTable({ kind }: { kind: string }) {
   const c = SIZE_CHARTS[kind];
   if (!c) return null;
   return <table className="w-full text-left"><thead><tr className="border-b border-ink"><th className="py-3 pr-3 font-semibold">Size</th>{c.cols.map((h) => <th key={h} className="py-3 pr-3 align-bottom font-semibold">{h}</th>)}</tr></thead><tbody>{Object.entries(c.rows).map(([s, r]) => <tr key={s} className="border-b border-line"><th className="py-3 pr-3 font-semibold">{s}</th>{r.map((n, i) => <td key={i} className="py-3 pr-3 tabular-nums">{n} cm</td>)}</tr>)}</tbody></table>;
 }
 function SizeGuide({ kind, fit, close }: { kind: string; fit: string; close: () => void }) {
-  return <div className="wrap pb-10 pt-3"><div className="flex items-center justify-between"><h2 className="title text-2xl">Size guide</h2><CloseButton onClick={close} /></div><p className="mb-6 mt-3">{fit}</p><SizeTable kind={kind} /><p className="mt-5 text-sm text-smoke">These are garment measurements, laid flat. Measure a favourite T-shirt from armpit to armpit and match it to the width.</p></div>;
+  return <div className="wrap pb-10 pt-3"><div className="flex items-center justify-between"><h2 className="title text-2xl">Size guide</h2><CloseButton onClick={close} /></div><p className="mb-6 mt-3">{fit}</p><SizeTable kind={kind} /><p className="mt-5 text-sm text-smoke">These are garment measurements, laid flat. Compare them with a similar piece you already own and like the fit of.</p></div>;
 }

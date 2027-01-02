@@ -279,10 +279,47 @@ create table if not exists review_audit_logs (
 );
 create index if not exists review_audit_logs_created on review_audit_logs(created_at desc);
 
+-- Dynamic product categories & safe product-deletion review preservation. Safe to run again.
+create table if not exists categories (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  slug text not null,
+  description text not null default '',
+  position integer not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create unique index if not exists categories_name_lower on categories (lower(name));
+create unique index if not exists categories_slug_lower on categories (lower(slug));
+insert into categories (name, slug, description, position) values
+  ('T-shirts', 'tees', '', 0),
+  ('Long sleeves', 'long-sleeves', '', 1),
+  ('Tanks', 'tanks', '', 2),
+  ('Sweatshirts', 'sweatshirts', '', 3),
+  ('Hoodies', 'hoodies', '', 4),
+  ('Accessories', 'accessories', '', 5)
+on conflict do nothing;
+
+alter table reviews alter column product_id drop not null;
+alter table reviews add column if not exists product_name text;
+do $$ begin
+  if exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.reviews'::regclass
+      and conname = 'reviews_product_id_fkey'
+      and confdeltype <> 'n'
+  ) then
+    alter table reviews drop constraint reviews_product_id_fkey;
+    alter table reviews
+      add constraint reviews_product_id_fkey
+      foreign key (product_id) references products(id) on delete set null;
+  end if;
+end $$;
+
 -- Supabase exposes public tables over its REST API. Row level security with no policies closes that door;
 -- the shop's server connects as the table owner and is unaffected.
 do $$ declare t text; begin
   for t in select tablename from pg_tables where schemaname = 'public' and tablename in
-    ('users','sessions','password_resets','addresses','products','product_colors','product_images','variants','coupons','orders','order_items','order_events','service_requests','reviews','review_audit_logs','wishlist_items','newsletter','contact_messages','email_log','payment_events','rate_limits','model_jobs','invoice_counters','invoices','notifications','looks','order_refunds')
+    ('users','sessions','password_resets','addresses','categories','products','product_colors','product_images','variants','coupons','orders','order_items','order_events','service_requests','reviews','review_audit_logs','wishlist_items','newsletter','contact_messages','email_log','payment_events','rate_limits','model_jobs','invoice_counters','invoices','notifications','looks','order_refunds')
   loop execute format('alter table %I enable row level security', t); end loop;
 end $$;

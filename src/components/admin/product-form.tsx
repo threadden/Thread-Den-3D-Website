@@ -4,14 +4,15 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useActionState, useEffect, useMemo, useRef, useState } from "react";
 import type { State } from "@/app/actions/account";
-import { deleteProduct, saveProduct } from "@/app/actions/admin";
+import { saveProduct } from "@/app/actions/admin";
 import type { Print, products } from "@/db/schema";
-import { BADGES, CATEGORIES, COLLECTIONS, isBuiltIn, KINDS, rupees } from "@/lib/config";
+import { BADGES, COLLECTIONS, isBuiltIn, KINDS, rupees } from "@/lib/config";
 import { keep } from "../ui/keep";
 import { Viewer } from "../product/viewer";
 import { Area, Field, Note, Select, Working } from "../ui/form";
 import { ModelStudio } from "./model-studio";
 import { newKey, type P, PhotoPicker, upload } from "./photo-picker";
+import { DeleteProductButton } from "./product-delete";
 import { SizeEditor, type Z } from "./size-editor";
 
 const Snapshot = dynamic(() => import("./snapshot"), { ssr: false });
@@ -22,8 +23,9 @@ const fromPrint = (p: Print | null | undefined, w: number, y: number): Pr => ({ 
 const sent = (l: P[]) => l.filter((x) => x.url).map(({ id, url, original, angle }) => ({ id, url, original, angle }));
 const mark = (l: P[]) => JSON.stringify(l.map((x) => [x.url ?? x.key, x.angle]));
 
+export type CategoryOption = { slug: string; name: string };
 /** A new product starts with nothing chosen: no colour, no size, no stock, no category. */
-export function ProductForm({ p, colors, images = [], saved }: { p?: typeof products.$inferSelect; colors?: C[]; images?: P[]; saved?: string }) {
+export function ProductForm({ p, colors, images = [], saved, categories }: { p?: typeof products.$inferSelect; colors?: C[]; images?: P[]; saved?: string; categories: CategoryOption[] }) {
   const [s, act, wait] = useActionState<State, FormData>(saveProduct, {});
   const [kind, setKind] = useState<string>(p?.kind ?? "photo"), [at, setAt] = useState(0), [shooting, setShooting] = useState<string | null>(null), [shotBad, setShotBad] = useState("");
   const [cs, setCs] = useState<C[]>(() => (colors?.length ? colors : [{ key: "one", plain: true, name: "", hex: "#D9D4C9", ink: "#151515", model: null, yaw: 0, photos: [], sizes: [] }]));
@@ -80,7 +82,16 @@ export function ProductForm({ p, colors, images = [], saved }: { p?: typeof prod
         <input type="hidden" name="shared" value={JSON.stringify(sent(plain ? [] : shared))} />
         <section className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]"><Field label="Product name" name="name" defaultValue={p?.name} required maxLength={120} /><Field label="SKU" name="sku" defaultValue={p?.sku ?? ""} maxLength={40} hint="Your own code, optional" /></div>
-          <div className="grid gap-4 sm:grid-cols-2"><Select label="Category" name="category" defaultValue={p?.category ?? ""}><option value="">Choose a category</option>{CATEGORIES.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select><Field label="Brand" name="brand" defaultValue={p?.brand} maxLength={80} hint="Leave empty for THREAD DEN" /></div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <Select label="Category" name="category" defaultValue={p?.category ?? ""}>
+                <option value="">Choose a category</option>
+                {categories.map((x) => <option key={x.slug} value={x.slug}>{x.name}</option>)}
+              </Select>
+              <Link href="/admin/categories" className="link mt-1.5 inline-block text-xs text-smoke">Manage categories</Link>
+            </div>
+            <Field label="Brand" name="brand" defaultValue={p?.brand} maxLength={80} hint="Leave empty for THREAD DEN" />
+          </div>
           <Area label="Description" name="description" defaultValue={p?.description} maxLength={4000} />
           <div className="grid gap-4 sm:grid-cols-3"><Field label="Purchase price (₹)" name="cost" inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value)} hint="Only admins see this" /><Field label="Selling price (₹)" name="price" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} hint="What customers pay" /><Field label="Price before discount (₹)" name="compareAt" inputMode="decimal" defaultValue={p?.compareAt ? p.compareAt / 100 : ""} hint="Optional, shown crossed out" /></div>
           {margin !== null && <p className="text-sm">{margin >= 0 ? <>You keep {rupees(Math.round(margin * 100))} on each piece, {Math.round((margin / Number(price)) * 100)}% of the selling price, before delivery and fees.</> : <span className="text-alert">The selling price is below what you paid.</span>}</p>}
@@ -131,7 +142,7 @@ export function ProductForm({ p, colors, images = [], saved }: { p?: typeof prod
       </form>
       <aside className="mt-10 xl:mt-0"><div className="sticky top-6"><p className="mb-2 font-semibold">In the shop{c.name ? `: ${c.name}` : ""}</p>
         <div className="relative h-[31rem] overflow-hidden bg-wall">{kind === "photo" && !c.model ? (c.photos.some((x) => x.url) ? <Viewer key={mark(c.photos)} noModel spec={spec} name={p?.name ?? "New product"} front={null} back={null} photos={c.photos.filter((x) => x.url).map((x) => ({ url: x.url!, alt: "Product photo", angle: x.angle }))} /> : <p className="grid h-full place-items-center p-8 text-center text-smoke">Your main photo appears here.</p>) : kind === "custom" && !model && !c.model ? <p className="grid h-full place-items-center p-8 text-center text-smoke">Your 3D model appears here.</p> : <Viewer key={c.model ?? "g"} auto only3D spec={spec} name={p?.name ?? "New product"} front={own && !model && !c.model ? (c.photos.find((x) => x.url)?.url ?? null) : null} back={null} />}</div>
-        {p && <form action={deleteProduct} className="mt-8" onSubmit={(e) => { if (!confirm(`Delete ${p.name}? This removes it from the shop for good. Past orders keep their records.`)) e.preventDefault(); }}><input type="hidden" name="id" value={p.id} /><button className="link text-alert">Delete product</button></form>}</div></aside>
+        {p && <div className="mt-8"><DeleteProductButton id={p.id} name={p.name} redirectToList className="link text-alert" /></div>}</div></aside>
       {shooting && <Snapshot key={shooting} spec={spec} fail={(e) => { console.error("[3D] product photos:", e); setShotBad("The photos couldn't be made because the 3D model didn't load. Check the model file, then try again."); setShooting(null); }} done={(a, b) => {
         const put = setPhotos(shooting), two = ([[a, "front"], [b, "back"]] as const).map(([file, angle]): P => ({ key: newKey(), url: null, preview: URL.createObjectURL(file), angle, state: "up", file }));
         put((l) => [...two, ...l.filter((x) => x.angle !== "front" && x.angle !== "back")]); two.forEach((x) => upload(x, put)); setShooting(null);

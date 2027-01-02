@@ -1,11 +1,12 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import { UserError } from "./http";
 import { checkGlb } from "./glb";
-import { s3Config, s3Get, s3Put } from "./s3";
+import { matchStoredUploadName } from "./media-refs";
+import { s3Config, s3Delete, s3Get, s3Put } from "./s3";
 
 export { checkGlb };
 
@@ -248,4 +249,49 @@ export async function saveModel(file: File) {
   if (file.size > 20e6) throw new UserError("3D models can be up to 20 MB. Compress it first: the README shows how.");
   const b = Buffer.from(await file.arrayBuffer()), json = checkGlb(b);
   return { url: await putModel(b), tints: !!json.materials?.some((m) => /fabric|tint/i.test(m.name ?? "")) };
+}
+
+/** Extracts the validated UUID upload filename if `url` belongs to our upload storage (never bundled `/media` or `/prints` assets). */
+export function extractStoredName(url: string): string | null {
+  const { url: supabaseUrl, bucket: supabaseBucket } = supabaseConfig();
+  return matchStoredUploadName(url, { supabaseUrl, supabaseBucket, s3PublicUrl: s3Config()?.publicUrl });
+}
+
+/** Deletes a single uploaded public image or GLB only if it belongs to our configured upload storage. */
+export async function deleteStoredUrl(url: string): Promise<boolean> {
+  const safeName = extractStoredName(url);
+  if (!safeName) return false;
+  const s3 = s3Config();
+  if (s3) return s3Delete(s3, s3.bucket, `uploads/${safeName}`);
+  const { url: base, key, bucket } = supabaseConfig();
+  if (base && key) {
+    const r = await fetch(`${base}/storage/v1/object/${encodeURIComponent(bucket)}/${safeName}`, {
+      method: "DELETE",
+      headers: supabaseAuthHeaders(key),
+      signal: AbortSignal.timeout(15_000),
+    });
+    return r.ok || r.status === 404;
+  }
+  if (process.env.VERCEL) return false;
+  await unlink(safeJoin(UPLOAD_DIR, safeName)).catch((e: NodeJS.ErrnoException) => { if (e.code !== "ENOENT") throw e; });
+  return true;
+}
+
+/** Deletes a private original photo upload (UUID jpg/png/webp only). */
+export async function deleteOriginal(name: string): Promise<boolean> {
+  if (!/^[0-9a-f-]{36}\.(jpg|png|webp)$/.test(name)) return false;
+  const priv = privateS3Bucket();
+  if (priv) return s3Delete(priv.cfg, priv.bucket, `originals/${name}`);
+  const supaPriv = safeSupabasePrivateBucket();
+  if (supaPriv) {
+    const r = await fetch(`${supaPriv.url}/storage/v1/object/${encodeURIComponent(supaPriv.bucket)}/originals/${name}`, {
+      method: "DELETE",
+      headers: supabaseAuthHeaders(supaPriv.key),
+      signal: AbortSignal.timeout(15_000),
+    });
+    return r.ok || r.status === 404;
+  }
+  if (supabaseConfig().url || process.env.VERCEL) return false;
+  await unlink(safeJoin(ORIGINALS, name)).catch((e: NodeJS.ErrnoException) => { if (e.code !== "ENOENT") throw e; });
+  return true;
 }

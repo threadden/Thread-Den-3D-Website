@@ -10,7 +10,7 @@ import { CloseButton, Sheet } from "../ui/sheet";
 import { Qty } from "../ui/form";
 import { BagTotals, useQuote } from "./quote";
 
-export function Panels() {
+export function Panels({ categories = CATEGORIES.map((c) => ({ slug: c.id, name: c.name })) }: { categories?: { slug: string; name: string }[] }) {
   const { panel, open, sync } = useShop();
   const path = usePathname();
   useEffect(() => { void Promise.resolve(useShop.persist.rehydrate()).then(() => sync()); }, []); // eslint-disable-line
@@ -19,7 +19,7 @@ export function Panels() {
   return (
     <>
       <Sheet open={panel === "bag"} onClose={close} label="Your bag"><Bag close={close} /></Sheet>
-      <Sheet open={panel === "menu"} onClose={close} label="Menu" from="left"><MenuPanel close={close} /></Sheet>
+      <Sheet open={panel === "menu"} onClose={close} label="Menu" from="left"><MenuPanel categories={categories} close={close} /></Sheet>
       <Sheet open={panel === "search"} onClose={close} label="Search" from="top"><SearchPanel close={close} /></Sheet>
     </>
   );
@@ -75,7 +75,7 @@ function Bag({ close }: { close: () => void }) {
 }
 export const EmptyHanger = () => <svg viewBox="0 0 120 62" className="w-36" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><path d="M60 22v-6c0-4 7-4 7-9a7 7 0 0 0-14 0M60 22 8 50c-5 3-3 8 2 8h100c5 0 7-5 2-8z" /></svg>;
 
-function MenuPanel({ close }: { close: () => void }) {
+function MenuPanel({ categories, close }: { categories: { slug: string; name: string }[]; close: () => void }) {
   const me = useShop((s) => s.me);
   const big = [["Shop everything", "/shop"], ["Lookbook", "/lookbook"], ["About", "/about"], ["Contact", "/contact"]];
   return (
@@ -84,7 +84,7 @@ function MenuPanel({ close }: { close: () => void }) {
       <nav aria-label="Menu" className="wrap flex flex-1 flex-col pb-10">
         {big.map(([t, h]) => <Link key={h} href={h} onClick={close} className="title py-1.5 text-[2.4rem]">{t}</Link>)}
         <div className="mt-8 grid grid-cols-2 gap-x-6">
-          <div><p className="pb-1 text-sm text-smoke">Categories</p>{CATEGORIES.map((c) => <Link key={c.id} href={`/shop?category=${c.id}`} onClick={close} className="block py-2 font-medium">{c.name}</Link>)}</div>
+          <div><p className="pb-1 text-sm text-smoke">Categories</p>{categories.map((c) => <Link key={c.slug} href={`/shop?category=${c.slug}`} onClick={close} className="block py-2 font-medium">{c.name}</Link>)}</div>
           <div><p className="pb-1 text-sm text-smoke">Collections</p>{COLLECTIONS.map((c) => <Link key={c.id} href={`/shop?collection=${c.id}`} onClick={close} className="block py-2 font-medium">{c.name}</Link>)}</div>
         </div>
         <div className="rule mt-8 flex flex-wrap gap-x-6 pt-4 font-medium">

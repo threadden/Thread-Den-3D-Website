@@ -7,16 +7,17 @@ import { z } from "zod";
 import { getDb, schema, type Db } from "@/db";
 import type { OrderStatus, Print } from "@/db/schema";
 import { requireAdmin } from "@/lib/auth";
-import { ANGLES, CATEGORIES, COLLECTIONS, isBuiltIn, KINDS, NEXT_STATUS } from "@/lib/config";
+import { ANGLES, COLLECTIONS, isBuiltIn, KINDS, NEXT_STATUS } from "@/lib/config";
 import { later, mailReady, statusEmail, sendMail } from "@/lib/email";
 import { UserError } from "@/lib/http";
 import { createInvoice, sendAgain } from "@/lib/invoices";
+import { findUnreferencedFiles, slugifyCategory } from "@/lib/media-refs";
 import { setStatus } from "@/lib/orders";
-import { isStored, readStored, saveImage, saveModel } from "@/lib/storage";
+import { deleteOriginal, deleteStoredUrl, isStored, readStored, saveImage, saveModel } from "@/lib/storage";
 import type { State } from "./account";
 
-const { products, productColors, productImages, variants, coupons, orders, serviceRequests, reviews, reviewAuditLogs, orderEvents, looks } = schema;
-const refresh = () => { updateTag("catalog"); revalidatePath("/admin", "layout"); };
+const { categories, products, productColors, productImages, variants, modelJobs, coupons, orders, orderItems, serviceRequests, reviews, reviewAuditLogs, orderEvents, looks } = schema;
+const refresh = () => { updateTag("catalog"); revalidatePath("/admin", "layout"); revalidatePath("/shop"); revalidatePath("/sitemap.xml"); };
 const file = (f: FormData, k: string) => { const x = f.get(k); return x instanceof File && x.size > 0 ? x : null; };
 const slugify = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 70);
 const oops = (e: unknown): State => { if (e instanceof UserError) return { error: e.message }; throw e; };
@@ -37,7 +38,7 @@ export async function saveProduct(_: State, f: FormData): Promise<State> {
   await requireAdmin();
   const r = z.object({
     id: z.uuid().or(z.literal("")), name: z.string().trim().min(2, "Enter a product name.").max(120), sku: z.string().trim().max(40), brand: z.string().trim().max(80), description: z.string().trim().max(4000), story: z.string().trim().max(200),
-    category: z.enum(["", ...CATEGORIES.map((c) => c.id)]), kind: z.enum(KINDS.map((c) => c.id)), fabric: z.string().trim().max(200), care: z.string().trim().max(500), fit: z.string().trim().max(500),
+    category: z.string().trim().max(60), kind: z.enum(KINDS.map((c) => c.id)), fabric: z.string().trim().max(200), care: z.string().trim().max(500), fit: z.string().trim().max(500),
     price: paise.or(z.literal("")), compareAt: paise.or(z.literal("")), cost: paise.or(z.literal("")), badge: z.string().max(30), status: z.enum(["active", "draft"]),
   }).safeParse(Object.fromEntries(f));
   if (!r.success) return { error: r.error.issues[0].path[0] === "price" || r.error.issues[0].path[0] === "compareAt" || r.error.issues[0].path[0] === "cost" ? "Enter prices in rupees, like 1499 or 1499.50." : r.error.issues[0].message };
@@ -61,6 +62,11 @@ export async function saveProduct(_: State, f: FormData): Promise<State> {
     }
   }
   const own = isBuiltIn(d.kind), db = await getDb();
+  if (d.category) {
+    const [cat] = await db.select({ slug: categories.slug }).from(categories).where(sql`lower(${categories.slug}) = lower(${d.category})`).limit(1);
+    if (!cat) return { error: "Selected category does not exist. Choose another category or create it in Categories first." };
+    d.category = cat.slug;
+  }
   let id = d.id;
   const [old] = id ? await db.select().from(products).where(eq(products.id, id)) : [];
   if (id && !old) return { error: "This product no longer exists." };
@@ -125,11 +131,222 @@ export async function saveProduct(_: State, f: FormData): Promise<State> {
   refresh();
   redirect(`/admin/products/${id}?saved=${publish ? "live" : "draft"}${f.get("next") === "3d" ? "#model" : ""}`);
 }
-export async function deleteProduct(f: FormData) {
+export async function deleteProduct(_: State, f: FormData): Promise<State> {
   await requireAdmin();
-  await (await getDb()).delete(products).where(eq(products.id, z.uuid().parse(f.get("id")))); // past orders keep their own copy of name and price
+  const parsed = z.object({ id: z.uuid(), redirectToList: z.string().optional() }).safeParse(Object.fromEntries(f));
+  if (!parsed.success) return { error: "Invalid product ID." };
+  const { id, redirectToList } = parsed.data;
+  const db = await getDb();
+
+  let deletedName = "";
+  let candidateUrls: string[] = [];
+  let candidateOriginals: string[] = [];
+  try {
+    const out = await db.transaction(async (tx) => {
+      const [prod] = await tx.select().from(products).where(eq(products.id, id)).for("update");
+      if (!prod) return null;
+
+      const [cols, imgs, jobs, allLooks] = await Promise.all([
+        tx.select().from(productColors).where(eq(productColors.productId, id)),
+        tx.select().from(productImages).where(eq(productImages.productId, id)),
+        tx.select().from(modelJobs).where(eq(modelJobs.productId, id)),
+        tx.select({ id: looks.id, spots: looks.spots }).from(looks),
+      ]);
+
+      const urls: (string | null | undefined)[] = [
+        prod.modelUrl,
+        prod.printFront?.url,
+        prod.printBack?.url,
+        ...cols.flatMap((c) => [c.imageFront, c.imageBack, c.modelUrl]),
+        ...imgs.map((i) => i.url),
+        ...jobs.flatMap((j) => [j.modelUrl, ...(j.photos ?? []).map((p) => p.url)]),
+      ];
+      const originals: (string | null | undefined)[] = imgs.map((i) => i.original);
+
+      // Preserve customer reviews even after product removal by snapshotting the product name before FK sets product_id to NULL.
+      await tx.update(reviews).set({ productName: prod.name }).where(eq(reviews.productId, id));
+
+      // Remove dangling lookbook spots pointing to this product.
+      for (const l of allLooks) {
+        if (l.spots.some((sp) => sp.productId === id)) {
+          await tx.update(looks).set({ spots: l.spots.filter((sp) => sp.productId !== id) }).where(eq(looks.id, l.id));
+        }
+      }
+
+      // Past orders keep their own copy of name/slug/price/image (order_items.product_id -> SET NULL).
+      await tx.delete(products).where(eq(products.id, id));
+      return {
+        name: prod.name,
+        urls: urls.filter((u): u is string => Boolean(u)),
+        originals: originals.filter((o): o is string => Boolean(o)),
+      };
+    });
+    if (!out) return { error: "This product no longer exists." };
+    deletedName = out.name;
+    candidateUrls = out.urls;
+    candidateOriginals = out.originals;
+  } catch (e) {
+    return oops(e);
+  }
+
+  // Safely delete ONLY uploaded storage files that have zero remaining references anywhere in the database.
+  if (candidateUrls.length || candidateOriginals.length) {
+    try {
+      const [remProducts, remColors, remImages, remJobs, remLooks, remOrderItems] = await Promise.all([
+        db.select({ modelUrl: products.modelUrl, printFront: products.printFront, printBack: products.printBack }).from(products),
+        db.select({ imageFront: productColors.imageFront, imageBack: productColors.imageBack, modelUrl: productColors.modelUrl }).from(productColors),
+        db.select({ url: productImages.url, original: productImages.original }).from(productImages),
+        db.select({ modelUrl: modelJobs.modelUrl, photos: modelJobs.photos }).from(modelJobs),
+        db.select({ src: looks.src }).from(looks),
+        db.select({ image: orderItems.image }).from(orderItems),
+      ]);
+      const stillUsedUrls = [
+        ...remProducts.flatMap((p) => [p.modelUrl, p.printFront?.url, p.printBack?.url]),
+        ...remColors.flatMap((c) => [c.imageFront, c.imageBack, c.modelUrl]),
+        ...remImages.map((i) => i.url),
+        ...remJobs.flatMap((j) => [j.modelUrl, ...(j.photos ?? []).map((p) => p.url)]),
+        ...remLooks.map((l) => l.src),
+        ...remOrderItems.map((oi) => oi.image),
+      ];
+      const stillUsedOriginals = remImages.map((i) => i.original);
+      const orphanUrls = findUnreferencedFiles(candidateUrls, stillUsedUrls);
+      const orphanOriginals = findUnreferencedFiles(candidateOriginals, stillUsedOriginals);
+      await Promise.allSettled([
+        ...orphanUrls.map((u) => deleteStoredUrl(u).catch((err) => console.error("[storage] Failed to delete orphan upload:", err))),
+        ...orphanOriginals.map((o) => deleteOriginal(o).catch((err) => console.error("[storage] Failed to delete orphan original:", err))),
+      ]);
+    } catch (err) {
+      console.error("[storage] Orphan file reference check failed after deleting product:", err);
+    }
+  }
+
   refresh();
-  redirect("/admin/products");
+  revalidatePath("/admin/products");
+  revalidatePath("/admin/reviews");
+  revalidatePath("/admin/lookbook");
+  if (redirectToList === "1") redirect(`/admin/products?deleted=${encodeURIComponent(deletedName)}`);
+  return { ok: `"${deletedName}" was deleted. Historical orders, payments, and reviews were preserved.` };
+}
+
+// ---- categories
+const categorySchema = z.object({
+  id: z.uuid().or(z.literal("")).optional(),
+  name: z.string().trim().min(2, "Enter a category name (at least 2 characters).").max(60, "Keep category name under 60 characters."),
+  slug: z.string().trim().max(60, "Keep slug under 60 characters.").optional(),
+  description: z.string().trim().max(300, "Keep description under 300 characters.").default(""),
+});
+
+export async function saveCategory(_: State, f: FormData): Promise<State> {
+  await requireAdmin();
+  const parsed = categorySchema.safeParse({
+    id: String(f.get("id") ?? ""),
+    name: String(f.get("name") ?? ""),
+    slug: String(f.get("slug") ?? ""),
+    description: String(f.get("description") ?? ""),
+  });
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+
+  const id = parsed.data.id || "";
+  const name = parsed.data.name;
+  const slug = slugifyCategory(parsed.data.slug || name);
+  if (!slug || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+    return { error: "Enter a valid slug using lowercase letters, numbers, and hyphens." };
+  }
+  const description = parsed.data.description;
+  const db = await getDb();
+
+  try {
+    const result = await db.transaction(async (tx) => {
+      const existing = await tx.select().from(categories);
+      const duplicateName = existing.find((c) => c.id !== id && c.name.toLowerCase() === name.toLowerCase());
+      if (duplicateName) return { error: `A category named "${duplicateName.name}" already exists.` } as State;
+      const duplicateSlug = existing.find((c) => c.id !== id && c.slug.toLowerCase() === slug.toLowerCase());
+      if (duplicateSlug) return { error: `The slug "${slug}" is already used by "${duplicateSlug.name}".` } as State;
+
+      if (id) {
+        const old = existing.find((c) => c.id === id);
+        if (!old) return { error: "This category no longer exists." } as State;
+        await tx.update(categories).set({ name, slug, description, updatedAt: new Date() }).where(eq(categories.id, id));
+        if (old.slug !== slug) {
+          await tx.update(products).set({ category: slug, updatedAt: new Date() }).where(eq(products.category, old.slug));
+        }
+        return { ok: `Updated "${name}".` } as State;
+      }
+
+      const [{ n }] = await tx.select({ n: max(categories.position) }).from(categories);
+      await tx.insert(categories).values({ name, slug, description, position: (n ?? -1) + 1 });
+      return { ok: `Created category "${name}".` } as State;
+    });
+    if (result.error) return result;
+    refresh();
+    revalidatePath("/admin/categories");
+    revalidatePath("/admin/products");
+    return result;
+  } catch (e) {
+    const c = clash(e);
+    if (c?.includes("categories_name_lower")) return { error: `A category named "${name}" already exists.` };
+    if (c?.includes("categories_slug_lower")) return { error: `The slug "${slug}" is already in use.` };
+    return oops(e);
+  }
+}
+
+export async function deleteCategory(_: State, f: FormData): Promise<State> {
+  await requireAdmin();
+  const parsed = z.object({
+    id: z.uuid(),
+    reassignTo: z.uuid().or(z.literal("")).optional(),
+  }).safeParse({
+    id: String(f.get("id") ?? ""),
+    reassignTo: String(f.get("reassignTo") ?? ""),
+  });
+  if (!parsed.success) return { error: "Invalid category request." };
+
+  const { id, reassignTo } = parsed.data;
+  const db = await getDb();
+
+  try {
+    const result = await db.transaction(async (tx) => {
+      const [cat] = await tx.select().from(categories).where(eq(categories.id, id)).for("update");
+      if (!cat) return { error: "This category no longer exists." } as State;
+
+      const assigned = await tx.select({ id: products.id, name: products.name }).from(products).where(eq(products.category, cat.slug));
+      let reassignedCount = 0;
+      let targetName = "";
+
+      if (assigned.length > 0) {
+        if (!reassignTo) {
+          const sample = assigned.slice(0, 5).map((p) => p.name).join(", ");
+          const more = assigned.length > 5 ? ` and ${assigned.length - 5} more` : "";
+          return {
+            error: `Cannot delete "${cat.name}" because ${assigned.length} ${assigned.length === 1 ? "product is" : "products are"} assigned (${sample}${more}). Reassign them to another category first.`,
+          } as State;
+        }
+        if (reassignTo === cat.id) {
+          return { error: "Choose a different category to reassign products to." } as State;
+        }
+        const [target] = await tx.select().from(categories).where(eq(categories.id, reassignTo)).for("update");
+        if (!target) return { error: "The target category for reassignment no longer exists." } as State;
+        await tx.update(products).set({ category: target.slug, updatedAt: new Date() }).where(eq(products.category, cat.slug));
+        reassignedCount = assigned.length;
+        targetName = target.name;
+      }
+
+      await tx.delete(categories).where(eq(categories.id, id));
+      return {
+        ok: reassignedCount > 0
+          ? `Deleted "${cat.name}" and reassigned ${reassignedCount} ${reassignedCount === 1 ? "product" : "products"} to "${targetName}".`
+          : `Deleted "${cat.name}".`,
+      } as State;
+    });
+
+    if (result.error) return result;
+    refresh();
+    revalidatePath("/admin/categories");
+    revalidatePath("/admin/products");
+    return result;
+  } catch (e) {
+    return oops(e);
+  }
 }
 export async function toggleFeatured(f: FormData) {
   await requireAdmin();
@@ -195,7 +412,7 @@ export async function moderateReview(f: FormData) {
   const slug = await db.transaction(async (tx) => {
     const [r] = await tx.select().from(reviews).where(eq(reviews.id, parsed.id)).for("update");
     if (!r) return null;
-    const [prod] = await tx.select({ slug: products.slug }).from(products).where(eq(products.id, r.productId)).limit(1);
+    const [prod] = r.productId ? await tx.select({ slug: products.slug }).from(products).where(eq(products.id, r.productId)).limit(1) : [];
     const now = new Date();
     await tx.insert(reviewAuditLogs).values({
       reviewId: r.id,

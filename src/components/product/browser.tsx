@@ -2,16 +2,33 @@
 import { SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { Product } from "@/lib/catalog";
-import { CATEGORIES, COLLECTIONS, SIZES, rupees } from "@/lib/config";
+import { COLLECTIONS, rupees } from "@/lib/config";
 import { score, searchText } from "@/lib/search";
 import { Stretch } from "../ui/motion";
 import { CloseButton, Sheet } from "../ui/sheet";
 import { QuickView } from "./quick-view";
 import { Tile } from "./tile";
 
+export type CategoryLink = { slug: string; name: string };
+const SIZE_ORDER = ["XS", "S", "M", "L", "XL", "XXL", "3XL"];
+function compareSize(a: string, b: string) {
+  const ia = SIZE_ORDER.indexOf(a.toUpperCase());
+  const ib = SIZE_ORDER.indexOf(b.toUpperCase());
+  if (ia >= 0 || ib >= 0) return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  const na = /^\d+(?:\.\d+)?$/.test(a.trim()) ? Number(a) : NaN;
+  const nb = /^\d+(?:\.\d+)?$/.test(b.trim()) ? Number(b) : NaN;
+  if (!Number.isNaN(na) && !Number.isNaN(nb)) return na - nb;
+  if (!Number.isNaN(na)) return -1;
+  if (!Number.isNaN(nb)) return 1;
+  const oa = /free|one/i.test(a) ? 1 : 0;
+  const ob = /free|one/i.test(b) ? 1 : 0;
+  if (oa !== ob) return oa - ob;
+  return a.localeCompare(b, undefined, { numeric: true });
+}
+
 type F = { category: string; collection: string; q: string; size: string[]; color: string[]; max: number; stock: boolean; sort: string; view: string };
 const PAGE = 12;
-export function Browser({ all, params }: { all: Product[]; params: Record<string, string | undefined> }) {
+export function Browser({ all, categories, params }: { all: Product[]; categories: CategoryLink[]; params: Record<string, string | undefined> }) {
   const top = Math.max(...all.map((p) => p.price), 100), low = Math.min(...all.map((p) => p.price), top);
   const read = (g: (k: string) => string | null | undefined): F => ({ category: g("category") ?? "", collection: g("collection") ?? "", q: g("q") ?? "", size: g("size")?.split(",").filter(Boolean) ?? [], color: g("color")?.split(",").filter(Boolean) ?? [], max: Number(g("max")) || top, stock: g("stock") === "1", sort: g("sort") ?? "popular", view: g("view") ?? "grid" });
   const [f, setF] = useState<F>(() => read((k) => params[k])), [n, setN] = useState(PAGE), [panel, setPanel] = useState(false), [quick, setQuick] = useState<Product | null>(null);
@@ -26,6 +43,7 @@ export function Browser({ all, params }: { all: Product[]; params: Record<string
     history.replaceState(null, "", `/shop${s.size ? `?${s}` : ""}`);
   };
   const colors = useMemo(() => [...new Map(all.flatMap((p) => p.colors.filter((c) => c.name).map((c) => [c.name, c.hex]))).entries()], [all]);
+  const sizes = useMemo(() => [...new Set(all.flatMap((p) => p.variants.map((v) => v.size)))].sort(compareSize), [all]);
   const list = useMemo(() => {
     const rank = new Map(all.map((p) => [p, score(f.q, `${searchText(p)} ${p.description}`, p.name)]));
     const r = all.filter((p) => {
@@ -40,7 +58,7 @@ export function Browser({ all, params }: { all: Product[]; params: Record<string
     const by: Record<string, (a: Product, b: Product) => number> = { popular: (a, b) => rank.get(b)! - rank.get(a)! || b.popularity - a.popularity, newest: (a, b) => b.createdAt.localeCompare(a.createdAt), low: (a, b) => a.price - b.price, high: (a, b) => b.price - a.price };
     return r.sort(by[f.sort] ?? by.popular);
   }, [all, f]);
-  const col = COLLECTIONS.find((c) => c.id === f.collection), cat = CATEGORIES.find((c) => c.id === f.category);
+  const col = COLLECTIONS.find((c) => c.id === f.collection), cat = categories.find((c) => c.slug === f.category);
   const title = f.q ? `“${f.q}”` : col?.name ?? cat?.name ?? "Everything";
   const chips: [string, Partial<F>][] = [...(col && cat ? [[cat.name, { category: "" }] as [string, Partial<F>]] : []), ...(f.q ? [[`Search: ${f.q}`, { q: "" }] as [string, Partial<F>]] : []), ...f.size.map((s) => [`Size ${s}`, { size: f.size.filter((x) => x !== s) }] as [string, Partial<F>]), ...f.color.map((s) => [s, { color: f.color.filter((x) => x !== s) }] as [string, Partial<F>]), ...(f.max < top ? [[`Under ${rupees(f.max)}`, { max: top }] as [string, Partial<F>]] : []), ...(f.stock ? [["In stock", { stock: false }] as [string, Partial<F>]] : [])];
   const clear = () => set({ category: "", collection: "", q: "", size: [], color: [], max: top, stock: false });
@@ -53,7 +71,7 @@ export function Browser({ all, params }: { all: Product[]; params: Record<string
     <div className="pb-28 pt-24 md:pt-32">
       <div className="wrap"><Stretch as="h1" key={title} from={80} className="!whitespace-normal text-[13vw] md:text-[8.4vw]">{title}</Stretch><p className="mt-5 max-w-[50ch]">{col?.line ?? "Open any piece to see it from every side."}</p></div>
       <nav aria-label="Categories" className="no-bar wrap mt-8 flex gap-6 overflow-x-auto">
-        {[{ id: "", name: "All" }, ...CATEGORIES].map((c) => <button key={c.id} type="button" aria-pressed={f.category === c.id} onClick={() => set({ category: c.id })} className="shrink-0 border-b-2 border-transparent py-2.5 text-lg font-medium aria-pressed:border-ink">{c.name}</button>)}
+        {[{ slug: "", name: "All" }, ...categories].map((c) => <button key={c.slug} type="button" aria-pressed={f.category === c.slug} onClick={() => set({ category: c.slug })} className="shrink-0 border-b-2 border-transparent py-2.5 text-lg font-medium aria-pressed:border-ink">{c.name}</button>)}
       </nav>
       <div className="sticky top-0 z-30 border-y border-line bg-wall/95 backdrop-blur-sm">
         <div className="wrap flex h-14 items-center gap-3 md:gap-6">
@@ -79,7 +97,7 @@ export function Browser({ all, params }: { all: Product[]; params: Record<string
         <div className="wrap flex items-center justify-between pt-3"><h2 className="title text-2xl">Filter</h2><CloseButton onClick={() => setPanel(false)} /></div>
         <div className="wrap flex-1 space-y-8 py-6">
           <Group t="Collection">{COLLECTIONS.map((c) => <button key={c.id} type="button" className={chip} aria-pressed={f.collection === c.id} onClick={() => set({ collection: f.collection === c.id ? "" : c.id })}>{c.name}</button>)}</Group>
-          <Group t="Size">{[...SIZES, "One size"].map((s) => <button key={s} type="button" className={chip} aria-pressed={f.size.includes(s)} onClick={() => set({ size: flip(f.size, s) })}>{s}</button>)}</Group>
+          <Group t="Size">{sizes.map((s) => <button key={s} type="button" className={chip} aria-pressed={f.size.includes(s)} onClick={() => set({ size: flip(f.size, s) })}>{s}</button>)}</Group>
           <Group t="Colour">{colors.map(([c, h]) => <button key={c} type="button" className={`${chip} flex items-center gap-2`} aria-pressed={f.color.includes(c)} onClick={() => set({ color: flip(f.color, c) })}><span className="size-4 rounded-full border border-current/40" style={{ background: h }} />{c}</button>)}</Group>
           <div><label htmlFor="max" className="flex justify-between font-semibold"><span>Price up to</span><span>{rupees(f.max)}</span></label><input id="max" type="range" min={low} max={top} step={10000} value={f.max} onChange={(e) => set({ max: Math.min(top, Number(e.target.value)) })} onDoubleClick={() => set({ max: top })} className="mt-3 h-11 w-full accent-black" /></div>
           <label className="flex min-h-11 items-center gap-3 font-medium"><input type="checkbox" checked={f.stock} onChange={(e) => set({ stock: e.target.checked })} className="size-5 accent-black" />In stock only</label>
