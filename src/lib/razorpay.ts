@@ -24,5 +24,5 @@ export const createRazorpayOrder = (amount: number, receipt: string) => call<{ i
 export const fetchPayment = (id: string) => call<RzpPayment>(`/payments/${encodeURIComponent(id)}`);
 export const orderPayments = (id: string) => call<{ items: RzpPayment[] }>(`/orders/${encodeURIComponent(id)}/payments`);
 export const capturePayment = (id: string, amount: number) => call<RzpPayment>(`/payments/${encodeURIComponent(id)}/capture`, { method: "POST", body: { amount, currency: "INR" } });
-export const checkoutSignatureOk = (orderId: string, paymentId: string, signature: string) => safeEqual(hmac(`${orderId}|${paymentId}`, process.env.RAZORPAY_KEY_SECRET!), signature);
+export const checkoutSignatureOk = (orderId: string, paymentId: string, signature: string) => Boolean(process.env.RAZORPAY_KEY_SECRET) && safeEqual(hmac(`${orderId}|${paymentId}`, process.env.RAZORPAY_KEY_SECRET!), signature);
 export const webhookSignatureOk = (raw: string, signature: string) => Boolean(process.env.RAZORPAY_WEBHOOK_SECRET) && safeEqual(hmac(raw, process.env.RAZORPAY_WEBHOOK_SECRET!), signature);

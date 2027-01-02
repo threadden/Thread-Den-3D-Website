@@ -60,6 +60,7 @@ export async function placeOrder(input: { lines: LineIn[]; code?: string; custom
     const items = await loadLines(tx as unknown as Db, merged);
     if (merged.some((l) => l.qty > STORE.maxQty)) throw new UserError(`You can order up to ${STORE.maxQty} of one size.`);
     if (items.length !== merged.length) throw new UserError("Something in your bag is no longer available. Review your bag and try again.", 409);
+    if (items.some((i) => !Number.isInteger(i.price) || i.price <= 0)) throw new UserError("Something in your bag can't be priced right now. Contact us and we'll help you order.", 409);
     for (const i of items) {
       // Conditional update: two people can't both buy the last one.
       const ok = await tx.update(variants).set({ stock: sql`${variants.stock} - ${i.qty}` }).where(and(eq(variants.id, i.variantId), sql`${variants.stock} >= ${i.qty}`)).returning({ id: variants.id });
@@ -95,11 +96,48 @@ export async function placeOrder(input: { lines: LineIn[]; code?: string; custom
 }
 
 const newOrder = (o: { number: string; name: string; total: number; address: Address }, how: string) => tellShop(`New order ${o.number}, ${rupees(o.total)}`, `${o.name} from ${o.address.city} just ordered. Total ${rupees(o.total)}, ${how}.`, `/admin/orders/${o.number}`);
-async function flag(id: string, alert: string) {
+const containsToken = (text: string | null | undefined, tokenId: string) => {
+  if (!text || !tokenId) return false;
+  const escaped = tokenId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^A-Za-z0-9_])${escaped}($|[^A-Za-z0-9_])`).test(text);
+};
+const appendAlertLine = (current: string | null | undefined, line: string) => {
+  const existing = (current ?? "").split("\n").map((s) => s.trim()).filter(Boolean);
+  if (existing.includes(line)) return existing.join("\n");
+  return [...existing, line].join("\n");
+};
+const removeAlertLinesFor = (current: string | null | undefined, paymentId: string) => {
+  const remaining = (current ?? "").split("\n").map((s) => s.trim()).filter((s) => s && !containsToken(s, paymentId));
+  return remaining.length ? remaining.join("\n") : null;
+};
+
+async function flag(id: string, alert: string, paymentId?: string, eventNote = "Our team is checking an extra payment on this order.") {
   const db = await getDb();
-  const [o] = await db.update(orders).set({ alert }).where(eq(orders.id, id)).returning();
-  await db.insert(orderEvents).values({ orderId: id, status: o.status, note: "Our team is checking an extra payment on this order." });
-  tellShop(`Check order ${o.number}`, alert, `/admin/orders/${o.number}`);
+  const out = await db.transaction(async (tx) => {
+    const [o] = await tx.select().from(orders).where(eq(orders.id, id)).for("update");
+    if (!o) return null;
+    if (paymentId && containsToken(o.alert, paymentId)) return null;
+    if (!paymentId && (o.alert ?? "").split("\n").some((s) => s.trim() === alert)) return null;
+    const nextAlert = appendAlertLine(o.alert, alert);
+    const [updated] = await tx.update(orders).set({ alert: nextAlert, updatedAt: new Date() }).where(eq(orders.id, id)).returning();
+    await tx.insert(orderEvents).values({ orderId: id, status: updated.status, note: eventNote });
+    return updated;
+  });
+  if (out) tellShop(`Check order ${out.number}`, alert, `/admin/orders/${out.number}`);
+}
+export async function getOrderByRazorpayId(razorpayOrderId: string) {
+  const db = await getDb();
+  const [o] = await db.select().from(orders).where(eq(orders.razorpayOrderId, razorpayOrderId));
+  return o ?? null;
+}
+export async function recordPaymentMismatch(orderId: string, paymentId: string, amount: number, uncaptured = false) {
+  const db = await getDb();
+  const [o] = await db.select({ total: orders.total }).from(orders).where(eq(orders.id, orderId));
+  if (!o) return;
+  const note = uncaptured
+    ? `An authorized payment of ${rupees(amount)} (${paymentId}) doesn't match the total of ${rupees(o.total)}. It was NOT captured. Cancel or let it expire in Razorpay.`
+    : `A payment of ${rupees(amount)} (${paymentId}) doesn't match the total of ${rupees(o.total)}. Refund it in Razorpay, or settle it with the customer.`;
+  await flag(orderId, note, paymentId, "Our team is checking a payment amount mismatch on this order.");
 }
 
 /** Puts stock (and the coupon use) back exactly once. */
@@ -123,10 +161,20 @@ export async function releaseExpired() {
 }
 async function arrived(rzp: string): Promise<"paid" | "nothing" | "unknown"> {
   try {
+    const o = await getOrderByRazorpayId(rzp);
+    if (!o) return "nothing";
     const { items } = await orderPayments(rzp);
-    let p = items.find((x) => x.status === "captured") ?? items.find((x) => x.status === "authorized");
-    if (p?.status === "authorized") p = await capturePayment(p.id, p.amount);
-    if (!p || p.status !== "captured" || p.currency !== "INR") return "nothing";
+    const inr = items.filter((x) => x.currency === "INR" && x.order_id === rzp);
+    let p = inr.find((x) => x.status === "captured") ?? inr.find((x) => x.status === "authorized");
+    if (!p) return "nothing";
+    if (p.status === "authorized") {
+      if (p.amount !== o.total) {
+        await recordPaymentMismatch(o.id, p.id, p.amount, true);
+        return "nothing";
+      }
+      p = await capturePayment(p.id, o.total);
+    }
+    if (p.status !== "captured" || p.currency !== "INR") return "nothing";
     return (await markPaid(rzp, p.id, p.amount)).status === "confirmed" ? "paid" : "nothing";
   } catch (e) { if (e instanceof UserError) return "nothing"; console.error(e); return "unknown"; }
 }
@@ -165,11 +213,13 @@ export async function markPaid(razorpayOrderId: string, paymentId: string, amoun
   const db = await getDb();
   const [o] = await db.select().from(orders).where(eq(orders.razorpayOrderId, razorpayOrderId));
   if (!o) throw new UserError("Order not found.", 404);
-  if (o.razorpayPaymentId === paymentId || o.alert?.includes(paymentId)) return o;
-  const extra = () => flag(o.id, `A second payment of ${rupees(amount)} (${paymentId}) arrived. Refund it in Razorpay.`);
+  if (o.razorpayPaymentId === paymentId || containsToken(o.alert, paymentId)) return o;
+  const extra = () => flag(o.id, `A second payment of ${rupees(amount)} (${paymentId}) arrived. Refund it in Razorpay.`, paymentId);
   if (o.razorpayPaymentId) { await extra(); return o; }
-  if (amount !== o.total) await flag(o.id, `A payment of ${rupees(amount)} (${paymentId}) doesn't match the total of ${rupees(o.total)}. Refund it in Razorpay, or settle it with the customer.`);
-  if (amount !== o.total) throw new UserError("The amount paid doesn't match this order. Contact us and we'll sort it out.", 409);
+  if (amount !== o.total) {
+    await recordPaymentMismatch(o.id, paymentId, amount, false);
+    throw new UserError("The amount paid doesn't match this order. Contact us and we'll sort it out.", 409);
+  }
   // Payment, history and invoice are saved together or not at all. Only the first of several messages about a payment gets through here.
   const [done, invoice] = await db.transaction(async (tx) => {
     const [d] = await tx.update(orders).set({ paymentStatus: "paid", status: "confirmed", razorpayPaymentId: paymentId, updatedAt: new Date() }).where(and(eq(orders.id, o.id), eq(orders.status, "pending_payment"))).returning();
@@ -223,7 +273,8 @@ export async function recordRefund(input: RefundInput) {
     const [o] = await tx.select().from(orders).where(eq(orders.razorpayPaymentId, input.paymentId)).for("update");
     if (!o) {
       // Refund may belong to a duplicate/extra payment recorded in orders.alert.
-      const [flagged] = await tx.select().from(orders).where(sql`position(${input.paymentId} in ${orders.alert}) > 0`).for("update");
+      const candidates = await tx.select().from(orders).where(sql`position(${input.paymentId} in ${orders.alert}) > 0`).for("update");
+      const flagged = candidates.find((row) => containsToken(row.alert, input.paymentId));
       if (!flagged) return { changed: false as const, extraAlert: null as string | null, extraOrder: null as string | null };
       if (input.refundId && single > 0) {
         await tx.insert(orderRefunds).values({ id: input.refundId, orderId: flagged.id, paymentId: input.paymentId, amount: single, status: "processed", arn: input.arn ?? null }).onConflictDoNothing({ target: orderRefunds.id });
@@ -233,7 +284,7 @@ export async function recordRefund(input: RefundInput) {
       const target = input.paidAmount && input.paidAmount > 0 ? input.paidAmount : 0;
       const doneExtra = target > 0 ? refundedExtra >= target : Boolean(input.refundId && single > 0);
       if (doneExtra) {
-        await tx.update(orders).set({ alert: null, updatedAt: new Date() }).where(eq(orders.id, flagged.id));
+        await tx.update(orders).set({ alert: removeAlertLinesFor(flagged.alert, input.paymentId), updatedAt: new Date() }).where(eq(orders.id, flagged.id));
         await tx.insert(orderEvents).values({ orderId: flagged.id, status: flagged.status, note: `Extra payment ${input.paymentId} refunded (${rupees(refundedExtra)})${input.refundId ? ` [${input.refundId}]` : ""}.` });
       }
       return { changed: doneExtra, extraAlert: null as string | null, extraOrder: null as string | null };
@@ -252,10 +303,11 @@ export async function recordRefund(input: RefundInput) {
 
     if (excess) {
       const alertText = `Refund webhook reported ${rupees(candidate)} on ${input.paymentId}${input.refundId ? ` (${input.refundId})` : ""}, exceeding the order total of ${rupees(cap)}. Please verify in Razorpay.`;
-      await tx.update(orders).set({ alert: alertText, updatedAt: new Date() }).where(eq(orders.id, o.id));
+      const hadAlert = (o.alert ?? "").split("\n").some((s) => s.trim() === alertText);
+      await tx.update(orders).set({ alert: appendAlertLine(o.alert, alertText), updatedAt: new Date() }).where(eq(orders.id, o.id));
       if (next <= o.refunded) {
-        await tx.insert(orderEvents).values({ orderId: o.id, status: o.status, note: `Our team is reviewing a refund discrepancy (${rupees(candidate)} reported vs ${rupees(cap)} paid).` });
-        return { changed: false as const, extraAlert: alertText, extraOrder: o.number, mail: null };
+        if (!hadAlert) await tx.insert(orderEvents).values({ orderId: o.id, status: o.status, note: `Our team is reviewing a refund discrepancy (${rupees(candidate)} reported vs ${rupees(cap)} paid).` });
+        return { changed: false as const, extraAlert: hadAlert ? null : alertText, extraOrder: hadAlert ? null : o.number, mail: null };
       }
       const full = next >= o.total;
       await tx.update(orders).set({ refunded: next, ...(full && { paymentStatus: "refunded" as const }), updatedAt: new Date() }).where(eq(orders.id, o.id));
@@ -297,7 +349,7 @@ export async function recordRefundFailure(input: { refundId: string; paymentId: 
     const [row] = await tx.insert(orderRefunds).values({ id: input.refundId, orderId: o.id, paymentId: input.paymentId, amount: input.amount, status: "failed" }).onConflictDoNothing({ target: orderRefunds.id }).returning({ id: orderRefunds.id });
     if (!row) return null;
     const msg = `Refund ${input.refundId} of ${rupees(input.amount)} failed in Razorpay. Retry it from your Razorpay dashboard.`;
-    await tx.update(orders).set({ alert: msg, updatedAt: new Date() }).where(eq(orders.id, o.id));
+    await tx.update(orders).set({ alert: appendAlertLine(o.alert, msg), updatedAt: new Date() }).where(eq(orders.id, o.id));
     await tx.insert(orderEvents).values({ orderId: o.id, status: o.status, note: `A refund of ${rupees(input.amount)} (${input.refundId}) could not be processed. Our team will retry.` });
     return { number: o.number, msg };
   });
