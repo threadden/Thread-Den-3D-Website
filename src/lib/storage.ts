@@ -22,6 +22,15 @@ function supabaseConfig() {
   return { url: url || undefined, key: key || undefined, bucket, privateBucket };
 }
 
+/** Sends `apikey` for modern `sb_secret_` keys (not JWTs) and both headers for legacy JWT service_role keys. */
+function supabaseAuthHeaders(key: string): Record<string, string> {
+  return key.startsWith("sb_secret_") ? { apikey: key } : { apikey: key, Authorization: `Bearer ${key}` };
+}
+
+function supabasePublicUrlPrefix(base: string, bucket: string) {
+  return `${base}/storage/v1/object/public/${encodeURIComponent(bucket)}/`;
+}
+
 function safeSupabasePrivateBucket() {
   const s = supabaseConfig();
   if (!s.url || !s.key) return null;
@@ -70,7 +79,7 @@ async function keepOriginal(name: string, body: Buffer, type: string) {
     if (priv) {
       await s3Put(priv.cfg, priv.bucket, `originals/${name}`, body, type);
     } else if (supaPriv) {
-      const r = await fetch(`${supaPriv.url}/storage/v1/object/${supaPriv.bucket}/originals/${name}`, { method: "POST", headers: { Authorization: `Bearer ${supaPriv.key}`, "Content-Type": type }, body: new Uint8Array(body), signal: AbortSignal.timeout(20_000) });
+      const r = await fetch(`${supaPriv.url}/storage/v1/object/${encodeURIComponent(supaPriv.bucket)}/originals/${name}`, { method: "POST", headers: { ...supabaseAuthHeaders(supaPriv.key), "Content-Type": type }, body: new Uint8Array(body), signal: AbortSignal.timeout(20_000) });
       if (!r.ok) throw new Error(`Supabase answered ${r.status}`);
     } else if (supabaseConfig().url || process.env.VERCEL) {
       return null; // never write private originals to ephemeral serverless disk or public buckets
@@ -97,7 +106,7 @@ export async function savePrivate(name: string, body: Buffer, type: string) {
   if (supa.url && supa.key) {
     const supaPriv = safeSupabasePrivateBucket();
     if (!supaPriv) return null;
-    const r = await fetch(`${supaPriv.url}/storage/v1/object/${supaPriv.bucket}/invoices/${safeName}`, { method: "POST", headers: { Authorization: `Bearer ${supaPriv.key}`, "Content-Type": type, "x-upsert": "true" }, body: new Uint8Array(body), signal: AbortSignal.timeout(15_000) });
+    const r = await fetch(`${supaPriv.url}/storage/v1/object/${encodeURIComponent(supaPriv.bucket)}/invoices/${safeName}`, { method: "POST", headers: { ...supabaseAuthHeaders(supaPriv.key), "Content-Type": type, "x-upsert": "true" }, body: new Uint8Array(body), signal: AbortSignal.timeout(15_000) });
     if (!r.ok) throw new Error(`Supabase answered ${r.status}`);
     return `supabase:invoices/${safeName}`;
   }
@@ -120,7 +129,7 @@ export async function readPrivate(file: string) {
   if (file.startsWith("supabase:")) {
     const supaPriv = safeSupabasePrivateBucket();
     if (!supaPriv) throw new Error("Supabase private storage is not configured.");
-    const r = await fetch(`${supaPriv.url}/storage/v1/object/authenticated/${supaPriv.bucket}/${file.slice(9)}`, { headers: { Authorization: `Bearer ${supaPriv.key}` }, signal: AbortSignal.timeout(15_000), cache: "no-store" });
+    const r = await fetch(`${supaPriv.url}/storage/v1/object/authenticated/${encodeURIComponent(supaPriv.bucket)}/${file.slice(9)}`, { headers: supabaseAuthHeaders(supaPriv.key), signal: AbortSignal.timeout(15_000), cache: "no-store" });
     if (!r.ok) throw new Error(`Supabase answered ${r.status}`);
     return Buffer.from(await r.arrayBuffer());
   }
@@ -134,7 +143,12 @@ export function isStored(url: string, ext: "webp" | "glb") {
   let name = "";
   if (url.startsWith("/uploads/")) name = url.slice(9);
   else if (s3Pub && url.startsWith(`${s3Pub}/uploads/`)) name = url.slice(`${s3Pub}/uploads/`.length);
-  else if (base && url.startsWith(`${base}/storage/v1/object/public/${bucket}/`)) name = url.slice(`${base}/storage/v1/object/public/${bucket}/`.length);
+  else if (base) {
+    const encodedPrefix = supabasePublicUrlPrefix(base, bucket);
+    const rawPrefix = `${base}/storage/v1/object/public/${bucket}/`;
+    if (url.startsWith(encodedPrefix)) name = url.slice(encodedPrefix.length);
+    else if (url.startsWith(rawPrefix)) name = url.slice(rawPrefix.length);
+  }
   return new RegExp(`^[0-9a-f-]{36}\\.${ext}$`).test(name) || (ext === "webp" && /^\/media\/[\w./-]+\.webp$/.test(url) && !url.includes(".."));
 }
 
@@ -145,7 +159,7 @@ export async function readPublicUpload(name: string): Promise<Buffer> {
   if (s3) return s3Get(s3, s3.bucket, `uploads/${name}`);
   const { url, bucket } = supabaseConfig();
   if (url) {
-    const r = await fetch(`${url}/storage/v1/object/public/${bucket}/${name}`, { signal: AbortSignal.timeout(25_000) });
+    const r = await fetch(`${supabasePublicUrlPrefix(url, bucket)}${name}`, { signal: AbortSignal.timeout(25_000) });
     if (!r.ok) throw new Error(`Supabase answered ${r.status}`);
     return Buffer.from(await r.arrayBuffer());
   }
@@ -166,7 +180,7 @@ export async function readStored(url: string) {
     return s3Get(s3, s3.bucket, `uploads/${path.basename(url)}`);
   }
   const { url: base, bucket } = supabaseConfig();
-  if (base && url.startsWith(`${base}/storage/v1/object/public/${bucket}/`)) {
+  if (base && (url.startsWith(supabasePublicUrlPrefix(base, bucket)) || url.startsWith(`${base}/storage/v1/object/public/${bucket}/`))) {
     const r = await fetch(url, { signal: AbortSignal.timeout(30_000) });
     if (!r.ok) throw new Error(`Storage answered ${r.status}`);
     return Buffer.from(await r.arrayBuffer());
@@ -188,9 +202,9 @@ async function put(name: string, body: Buffer, type: string) {
   }
   const { url, key, bucket } = supabaseConfig();
   if (url && key) {
-    const r = await fetch(`${url}/storage/v1/object/${bucket}/${safeName}`, { method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": type, "Cache-Control": "max-age=31536000" }, body: new Uint8Array(body), signal: AbortSignal.timeout(25_000) });
+    const r = await fetch(`${url}/storage/v1/object/${encodeURIComponent(bucket)}/${safeName}`, { method: "POST", headers: { ...supabaseAuthHeaders(key), "Content-Type": type, "Cache-Control": "max-age=31536000" }, body: new Uint8Array(body), signal: AbortSignal.timeout(25_000) });
     if (!r.ok) throw new UserError(`Supabase Storage refused the upload (${r.status}). Check the bucket name and that it is public.`);
-    return `${url}/storage/v1/object/public/${bucket}/${safeName}`;
+    return `${supabasePublicUrlPrefix(url, bucket)}${safeName}`;
   }
   if (process.env.VERCEL) {
     throw new UserError("Configure SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY (or S3 storage) in Vercel before uploading files.", 503);
